@@ -157,7 +157,7 @@ function renderWeek(n) {
     const st = dn ? 'Done ✓' : isToday ? 'Today' : '';
     return `<a class="day${isToday ? ' today' : ''}${d.type === 'rest' ? ' rest' : ''}" href="#s${date}">
       <span class="d"><small>${P.DAYS[d.day]}</small><b>${new Date(P.parseDay(date)).getUTCDate()}</b></span>
-      <span class="body"><span class="t"><span class="tag t-${d.type}">${TAG[d.type]}</span>${esc(d.title)}</span>${d.type === 'rest' ? '' : `<span class="x">${esc(d.detail)}</span>`}</span>
+      <span class="body"><span class="t"><span class="tag t-${d.type}">${TAG[d.type]}</span>${esc(d.title)}${d.changed ? ' <span class="changed">updated</span>' : ''}</span>${d.type === 'rest' ? '' : `<span class="x">${esc(d.detail)}</span>`}</span>
       <span class="st" style="${isToday && !dn ? 'color:var(--run)' : ''}">${st}</span></a>`;
   }).join('');
   const by = plan.weeks.filter(w => w.by === 'claude').length;
@@ -173,7 +173,7 @@ function autoTick(acts) {
     const r = P.matchRun(acts, date, d.km);
     if (r && Math.abs(P.parseDay(date) - Date.UTC(new Date(r.t).getUTCFullYear(), new Date(r.t).getUTCMonth(), new Date(r.t).getUTCDate())) < P.DAY_MS * 1.5) {
       if (Object.values(done).some(x => x.t === r.t && x !== done[date])) continue; // one run, one session
-      done[date] = { km: +r.km.toFixed(2), sec: Math.round(r.sec), t: r.t, how: 'upload' }; n++;
+      done[date] = { km: +r.km.toFixed(2), sec: Math.round(r.sec), t: r.t, how: 'upload', ...(r.laps ? { laps: r.laps } : {}) }; n++;
     }
   }
   store.set('planDone', done);
@@ -235,6 +235,7 @@ function renderSession(date) {
 }
 function renderDone() {
   const { date, d } = curSession, dn = done[date];
+  $('#fbAsk').hidden = true; $('#fbOut').hidden = true;
   $('#doneBox').hidden = !dn;
   $('#markDone').textContent = dn ? 'Not done' : 'Mark done';
   if (!dn) return;
@@ -246,7 +247,76 @@ function renderDone() {
   if (['easy', 'recovery'].includes(d.type) && pace < pc.easy - 20) bits.push(`Quick for ${d.type === 'recovery' ? 'a recovery' : 'an easy'} run. Easy days work best properly easy, around ${P.fmtPace(d.type === 'recovery' ? pc.recovery : pc.easy)}.`);
   else if (Math.abs(off) <= 0.15) bits.push('Right on target.');
   $('#doneBox').textContent = bits.join(' ');
+  renderFeedback();
 }
+
+// ---------- Claude feedback on a run ----------
+let fbOn = false;
+function upcomingFrom(date) { // the next 7 days of run sessions after this one, from today on
+  const out = [], today = todayIso();
+  for (let k = 1; k <= 7; k++) {
+    const dt = addDays(date, k); if (dt < today) continue;
+    const s = sessionAt(dt); if (s && s.d.km > 0) out.push({ date: dt, ...s.d });
+  }
+  return out;
+}
+function sessionAt(date) {
+  if (!plan) return null;
+  const i = Math.floor((P.parseDay(date) - P.parseDay(plan.fw.start)) / (7 * P.DAY_MS)), wk = plan.weeks[i];
+  return wk ? { wk, d: wk.days[P.dow(P.parseDay(date))] } : null;
+}
+function renderFeedback() {
+  const { date } = curSession, dn = done[date], fb = dn && dn.fb;
+  $('#fbAsk').hidden = !(fbOn && dn && dn.how === 'upload' && !fb);
+  $('#fbOut').hidden = !fb;
+  if (!fb) return;
+  const pend = fb.changes && fb.changes.length && !fb.decided;
+  $('#fbOut').innerHTML = `<div class="note"><b>Claude:</b> ${esc(fb.comment)}</div>` + (pend
+    ? `<div class="note"><b>Suggested ${fb.adjust === 'ease' ? 'easing off' : 'change'}:</b><ul class="steps">${fb.changes.map(c => `<li><span>${esc(niceDate(c.date))}</span><b>${esc(c.title)} · ${c.km} km</b></li>`).join('')}</ul>
+       <div class="row" style="margin-top:8px"><button type="button" class="primary" id="fbApply">Update my plan</button><button type="button" id="fbKeep">Keep my plan</button></div></div>`
+    : fb.decided === 'applied' ? '<p class="sub">Your plan was updated.</p>' : '');
+  if (pend) { $('#fbApply').onclick = () => applyChanges(date); $('#fbKeep').onclick = () => { fb.decided = 'kept'; store.set('planDone', done); renderFeedback(); }; }
+}
+// Apply Claude's suggested changes, within the plan's rules: no runs on rest days, no more than 10% extra.
+function applyChanges(date) {
+  const fb = done[date].fb; let n = 0;
+  for (const c of fb.changes) {
+    const at = sessionAt(c.date); if (!at || c.date < todayIso() || !P.TYPES.includes(c.type)) continue;
+    const old = at.d; if (!old.km) continue;
+    const km = Math.round(Math.min(Math.max(c.type === 'rest' ? 0 : 1, Number(c.km) || 0), old.km * 1.1 + 0.5) * 10) / 10;
+    const day = { day: old.day, type: km ? c.type : 'rest', km, title: String(c.title || '').slice(0, 60) || (km ? `${km} km ${c.type}` : 'Rest day'), detail: String(c.detail || '').slice(0, 240), changed: true };
+    if (old.workout && day.type === old.type && km) { // keep the workout, with the cool-down taking up the difference
+      const w = { ...old.workout }, diff = km - P.wkTotal(w); w.cool = Math.round((w.cool + diff) * 10) / 10;
+      if (w.cool >= 0) day.workout = w;
+    }
+    at.wk.days[old.day] = day; n++;
+  }
+  fb.decided = 'applied'; store.set('planDone', done); store.set('plan', plan);
+  renderFeedback();
+  setStatus('#sStatus', n ? `Updated ${n} session${n > 1 ? 's' : ''}.` : 'Nothing to change.');
+}
+$('#fbBtn').onclick = async () => {
+  const { date, d } = curSession, dn = done[date], at = sessionAt(date);
+  const planned = at.wk.days.reduce((s, x) => s + x.km, 0);
+  const did = at.wk.days.reduce((s, x) => { const e = done[dayDate(at.wk, x.day)]; return s + (e ? (e.km || x.km) : 0); }, 0);
+  const body = {
+    race: `${plan.fw.raceName} on ${plan.fw.raceDate}${plan.profile.goal ? ', goal ' + plan.profile.goal : ''}`,
+    paces: plan.pc, week: { planned: Math.round(planned), done: Math.round(did), phase: plan.fw.weeks[at.wk.n - 1].phase, n: at.wk.n, of: plan.weeks.length },
+    session: { date, ...d }, run: { km: dn.km, sec: dn.sec, laps: dn.laps || [] }, note: $('#fbNote').value.trim(), upcoming: upcomingFrom(date)
+  };
+  $('#fbBtn').disabled = true; setStatus('#sStatus', 'Claude is looking at your run…');
+  try {
+    const h = { 'Content-Type': 'application/json' }, pass = String(store.get('pass', '') || ''); if (pass) h['X-Waymark-Pass'] = pass;
+    const t = A && await A.token(); if (t) h.Authorization = 'Bearer ' + t;
+    const res = await fetch('/api/feedback', { method: 'POST', headers: h, body: JSON.stringify(body) });
+    const data = await res.json().catch(() => null);
+    if (res.status === 401 && data && data.error === 'signin') { afterSignIn = location.hash; location.hash = '#account'; setStatus('#acctStatus', 'Sign in to get feedback from Claude.'); return; }
+    if (!res.ok || !data || data.error) throw new Error((data && data.error) || 'Claude could not be reached.');
+    dn.fb = { comment: data.comment, adjust: data.adjust, changes: data.changes || [] };
+    store.set('planDone', done); setStatus('#sStatus', ''); renderFeedback();
+  } catch (err) { setStatus('#sStatus', err.message, true); }
+  $('#fbBtn').disabled = false;
+};
 $('#findRoute').onclick = () => { if (curSession) location.href = P.sessionLink(curSession.d); };
 $('#markDone').onclick = () => {
   const { date, d } = curSession;
@@ -261,7 +331,7 @@ $('#oneRun').onchange = async e => {
     const r = P.matchRun(acts, curSession.date, curSession.d.km) || (acts.length === 1 ? acts[0] : null);
     if (!r) { setStatus('#sStatus', `No run on ${niceDate(curSession.date)} in that file.`, true); return; }
     runs = [...acts, ...runs]; saveRuns();
-    done[curSession.date] = { km: +r.km.toFixed(2), sec: Math.round(r.sec), t: r.t, how: 'upload' };
+    done[curSession.date] = { km: +r.km.toFixed(2), sec: Math.round(r.sec), t: r.t, how: 'upload', ...(r.laps ? { laps: r.laps } : {}) };
     store.set('planDone', done); setStatus('#sStatus', ''); renderDone();
   } catch (err) { setStatus('#sStatus', 'Could not read that file: ' + err.message, true); }
 };
@@ -324,6 +394,7 @@ async function startAccounts() {
   if (!A) return;
   try { if (await A.fromLink()) { await signedIn(); } } catch (err) { location.hash = '#account'; setStatus('#acctStatus', err.message, true); }
   renderAcctLinks();
+  fbOn = !!(await A.config()).feedback; if (curSession && !$('#vSession').hidden) renderFeedback();
   A.autoSync(() => { reloadState(); route(); });
 }
 

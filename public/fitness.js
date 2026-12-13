@@ -90,14 +90,14 @@
     for (const a of text.match(/<Activity\b[\s\S]*?<\/Activity>/g) || []) {
       const sport = (/Sport="([^"]*)"/.exec(a) || [])[1] || '';
       if (sport && !RUN.test(sport)) continue;
-      let km = 0, sec = 0, t = null;
+      let km = 0, sec = 0, t = null; const laps = [];
       for (const lap of a.match(/<Lap\b[\s\S]*?<\/Lap>/g) || []) {
         if (t == null) t = Date.parse((/StartTime="([^"]+)"/.exec(lap) || [])[1]);
         const head = lap.split(/<Track>/)[0];
-        sec += +((/<TotalTimeSeconds>([\d.]+)</.exec(head) || [])[1] || 0);
-        km += +((/<DistanceMeters>([\d.]+)</.exec(head) || [])[1] || 0) / 1000;
+        const ls = +((/<TotalTimeSeconds>([\d.]+)</.exec(head) || [])[1] || 0), lk = +((/<DistanceMeters>([\d.]+)</.exec(head) || [])[1] || 0) / 1000;
+        sec += ls; km += lk; if (lk > 0 && ls > 0) laps.push([+lk.toFixed(3), +ls.toFixed(1)]);
       }
-      if (Number.isFinite(t) && km > 0 && sec > 0) out.push({ t, km, sec, name });
+      if (Number.isFinite(t) && km > 0 && sec > 0) out.push({ t, km, sec, name, ...(laps.length > 1 ? { laps: laps.slice(0, 40) } : {}) });
     }
     return out;
   }
@@ -109,7 +109,7 @@
     const hlen = bytes[0];
     if (String.fromCharCode(bytes[8], bytes[9], bytes[10], bytes[11]) !== '.FIT') return [];
     const end = Math.min(bytes.length, hlen + dv.getUint32(4, true));
-    const defs = {}, out = [];
+    const defs = {}, out = [], laps = [];
     let p = hlen;
     const readField = (pos, size, base, little) => {
       if (size === 1) return bytes[pos];
@@ -137,12 +137,14 @@
         p = dataMsg(def, p);
       }
     }
+    if (out.length === 1 && laps.length > 1) out[0].laps = laps.slice(0, 40);
     return out;
     function dataMsg(def, pos) {
       const v = {};
       let q = pos;
-      for (const f of def.fields) { if (def.gnum === 18) v[f.num] = readField(q, f.size, f.base, def.little); q += f.size; }
+      for (const f of def.fields) { if (def.gnum === 18 || def.gnum === 19) v[f.num] = readField(q, f.size, f.base, def.little); q += f.size; }
       q += def.dev;
+      if (def.gnum === 19 && v[9] != null && v[9] !== 0xffffffff && v[8] != null && v[8] !== 0xffffffff && v[9] > 0) laps.push([+(v[9] / 100000).toFixed(3), +(v[8] / 1000).toFixed(1)]);
       if (def.gnum === 18) {
         const sport = v[5], dist = v[9], time = v[8] ?? v[7], start = v[2];
         const ok = x => x != null && x !== 0xffffffff;

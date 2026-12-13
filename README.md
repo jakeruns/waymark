@@ -46,6 +46,10 @@ Set `SUPABASE_URL` and `SUPABASE_ANON_KEY` (the publishable key) in Netlify to t
 - `/api/config` tells the browser whether accounts are on.
 - Supabase's own email only reaches the project team, so set up custom SMTP (for example Resend) before inviting friends. Add `{{ .Token }}` to the Magic Link and Confirm signup email templates, so people using the installed app can type the code.
 
+## Run feedback (optional)
+
+Set `WAYMARK_FEEDBACK=on` in Netlify to turn it on. After a run is uploaded to a session, "What does Claude think?" sends the planned session, the run's distance, time and laps (from .fit or .tcx), an optional "how did it feel" note and the next 7 days of sessions to `/api/feedback`. Claude replies with a short comment and, only when there's a clear reason, up to three changes to the coming sessions. The runner chooses whether to apply them, and the browser never adds runs on rest days or more than 10% to a session. With accounts on, it needs sign-in (30 a day per person).
+
 ## Deploying on Netlify
 
 Netlify Functions need a Git or CLI deploy (drag-and-drop doesn't build them).

@@ -49,6 +49,13 @@ function fakePlan(reqBody) {
 
 export function fakeClaude(reqBody) {
   if (reqBody.tools && reqBody.tools[0].name === 'write_weeks') return fakePlan(reqBody);
+  if (reqBody.tools && reqBody.tools[0].name === 'give_feedback') {
+    const text = reqBody.messages[0].content, tired = /heavy|tired|pain|tight/i.test(text);
+    const next = [...text.matchAll(/^(\d{4}-\d{2}-\d{2}) \(\w+\): (\w+), ([\d.]+) km/gm)].map(m => ({ date: m[1], type: m[2], km: +m[3] }));
+    const input = { comment: 'Nicely judged: right on the planned distance at an easy effort.', adjust: tired ? 'ease' : 'none',
+      changes: tired && next[0] ? [{ date: next[0].date, type: 'easy', km: Math.max(3, next[0].km - 3), title: 'Easy instead', detail: 'Swap the session for easy running while your legs recover.' }, { date: '2020-01-01', type: 'long', km: 40, title: 'Not offered', detail: '' }] : [] };
+    return { id: 'msg_fb', type: 'message', role: 'assistant', model: reqBody.model, stop_reason: 'tool_use', stop_sequence: null, usage: { input_tokens: 600, output_tokens: 120 }, content: [{ type: 'tool_use', id: 'toolu_fb', name: 'give_feedback', input }] };
+  }
   const last = reqBody.messages[reqBody.messages.length - 1].content;
   const greener = /green|canal|park/i.test(last);
   return { id: 'msg_test', type: 'message', role: 'assistant', model: reqBody.model, stop_reason: 'tool_use', stop_sequence: null,

@@ -65,6 +65,7 @@ input:focus-visible,button:focus-visible,a:focus-visible,textarea:focus-visible{
 .t-rest{background:var(--chip);color:var(--sub)}.t-easy,.t-recovery{background:light-dark(#e3f2e8,#173a28);color:var(--ok)}
 .t-tempo{background:light-dark(#fde8d7,#44290f);color:light-dark(#9a4a0b,#f6b577)}.t-intervals{background:light-dark(#fbe3e8,#47182a);color:light-dark(#9b1d3a,#f59ab0)}
 .t-long{background:var(--park2);color:light-dark(#163d7a,#9cc2ff)}.t-hills{background:light-dark(#efe6fb,#2d1d47);color:light-dark(#5b2a9a,#c9a7f7)}.t-race{background:var(--gold);color:#14213d}
+.changed{font-size:12px;font-weight:700;color:var(--run)}
 .note{background:var(--park2);border-radius:12px;padding:10px 12px;font-size:15px}
 .steps{display:grid;gap:6px;margin:10px 0 0;padding:0;list-style:none}
 .steps li{display:flex;justify-content:space-between;gap:10px;padding:8px 10px;border-radius:8px;background:var(--chip);font-size:15px}
@@ -167,6 +168,11 @@ input:focus-visible,button:focus-visible,a:focus-visible,textarea:focus-visible{
           <label class="filebtn" for="oneRun">Upload this run</label>
         </div>
         <input type="file" id="oneRun" multiple accept=".fit,.gpx,.tcx,.gz,.zip" hidden>
+        <div id="fbAsk" hidden style="margin-top:12px">
+          <textarea id="fbNote" rows="2" maxlength="300" placeholder="How did it feel? (optional) e.g. legs heavy, calf a bit tight"></textarea>
+          <button type="button" class="primary" id="fbBtn" style="width:100%;margin-top:8px">What does Claude think?</button>
+        </div>
+        <div id="fbOut" hidden style="margin-top:12px;display:grid;gap:8px"></div>
         <p class="status" id="sStatus" role="status"></p>
       </div>
     </main>

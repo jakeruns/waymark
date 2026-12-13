@@ -204,10 +204,10 @@ test('checkWeek tidies Claude quirks: 0 km "rest" runs, empty workouts, workouts
 
 test('accounts: when on, Claude features need sign-in and /api/config says where', async () => {
   const config = (await import('../netlify/functions/config.mjs')).default;
-  assert.deepEqual(await (await config()).json(), { accounts: false });
+  assert.deepEqual(await (await config()).json(), { accounts: false, feedback: false });
   process.env.SUPABASE_URL = 'https://test.supabase.co/'; process.env.SUPABASE_ANON_KEY = 'sb_publishable_test';
   try {
-    assert.deepEqual(await (await config()).json(), { accounts: true, supabaseUrl: 'https://test.supabase.co', supabaseKey: 'sb_publishable_test' });
+    assert.deepEqual(await (await config()).json(), { accounts: true, feedback: false, supabaseUrl: 'https://test.supabase.co', supabaseKey: 'sb_publishable_test' });
     const no = await plan(post({ profile: base, from: 1, to: 3 }));
     assert.equal(no.status, 401); assert.equal((await no.json()).error, 'signin');
     assert.equal((await plan(post({ profile: base, from: 1, to: 3 }, { authorization: 'Bearer wrong-token-0123456789abcdef' }))).status, 401);
@@ -217,4 +217,27 @@ test('accounts: when on, Claude features need sign-in and /api/config says where
     const ask = new Request('https://waymark.test/api/claude', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ messages: [{ role: 'user', content: 'hi' }] }) });
     assert.equal((await claude(ask)).status, 401);
   } finally { delete process.env.SUPABASE_URL; delete process.env.SUPABASE_ANON_KEY; }
+});
+
+test('feedback function: off by default; sends the run against the plan; only offers upcoming dates', async () => {
+  const feedback = (await import('../netlify/functions/feedback.mjs')).default;
+  const req = body => new Request('https://waymark.test/api/feedback', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const body = { race: 'Half marathon', paces: P.paces(base), week: { planned: 40, done: 20, phase: 'Build', n: 6, of: 16 },
+    session: { date: '2027-01-19', type: 'tempo', km: 10, title: '3 × 2 km tempo', detail: 'At 4:53/km', workout: { warm: 2, reps: 3, rep: 2, rec: 0.5, cool: 1, pace: 'thr' } },
+    run: { km: 9.6, sec: 3100, laps: [[2, 690], [2, 590], [0.5, 200], [2, 588]] }, note: 'Legs heavy today',
+    upcoming: [{ date: '2027-01-21', type: 'intervals', km: 10, title: '5 × 1 km', detail: '' }, { date: '2027-01-24', type: 'long', km: 18, title: 'Long', detail: '' }] };
+  assert.equal((await feedback(req(body))).status, 404);
+  process.env.WAYMARK_FEEDBACK = 'on';
+  try {
+    assert.equal((await feedback(req({ ...body, run: { km: 'x' } }))).status, 400);
+    const res = await feedback(req(body));
+    assert.equal(res.status, 200);
+    const d = await res.json();
+    assert.equal(d.adjust, 'ease');
+    assert.deepEqual(d.changes.map(c => c.date), ['2027-01-21']);
+    const sent = log.find(l => l.url.startsWith('https://api.anthropic.com/')).body.messages[0].content;
+    assert.match(sent, /Actual run: 9\.60 km in 51:40, average 5:23\/km/);
+    assert.match(sent, /2\.00 km 9:50 4:55\/km/);
+    assert.match(sent, /Runner says: Legs heavy today/);
+  } finally { delete process.env.WAYMARK_FEEDBACK; }
 });
