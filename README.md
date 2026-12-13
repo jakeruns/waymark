@@ -10,6 +10,24 @@ Green running routes in London: loops, park laps, workouts, meet-ups and an Ask 
 - Both functions have per-visitor rate limits and an optional shared passcode.
 - No API keys are in the browser any more. Friends just open the link.
 
+## How loops are planned
+
+Loops start from the paths London runners actually use, not from random points:
+
+- `public/data/green.json` is a library of green "spines" (towpaths, river paths, old railway walks, long park paths) and named parks with a lap circuit traced on their own paths. It's built from OpenStreetMap data (via Overture Maps, ODbL).
+- `public/planner.js` builds plans from it: a short street link to a spine, a long stretch along it, then home by another spine, a park lap, the same way back, or the most direct streets. Spine stretches are pinned with waypoints every few hundred metres so the router stays on the path instead of the road beside it. The router only fills in the short links.
+- Every route gets a "would someone run this?" check: sharp turns per km, turn-backs, repeated ground and green share, calibrated on real London runs. OpenRouteService's random round trips are kept only as a fallback.
+- Routes can be 1 to 2 km off the requested distance when that gives a cleaner route.
+
+To rebuild the green data (about 2 minutes, needs Python with pyarrow, numpy, scipy, shapely):
+
+```
+mkdir data && cd data
+python3 ../scripts/fetch_overture.py
+python3 ../scripts/build_network.py .
+python3 ../scripts/build_spines.py . ../public/data/green.json
+```
+
 ## Deploying on Netlify
 
 Netlify Functions need a Git or CLI deploy (drag-and-drop doesn't build them).
@@ -26,7 +44,7 @@ Netlify Functions need a Git or CLI deploy (drag-and-drop doesn't build them).
 
 ```
 npm install
-npm test          # function tests, with fake ORS and Claude responses
+npm test          # function and planner tests, with fake ORS and Claude responses
 npx netlify dev   # runs the site and functions locally (needs the env vars in a .env file)
 ```
 

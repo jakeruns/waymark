@@ -155,6 +155,20 @@ function viaOptions() { // nearest canal/river stretches and parks to offer as "
   return out.filter(x => x.away < max && !state.vias.some(v => v.name === x.name))
     .sort((a, b) => (a.kind === 'stretch' ? a.away * 0.6 : a.away) - (b.kind === 'stretch' ? b.away * 0.6 : b.away)).slice(0, 6);
 }
+// ---------- spine-first loops (public/planner.js + public/data/green.json) ----------
+let greenNet = null, greenG = null;
+async function greenData() { // London's towpaths, river paths and park laps, traced from OpenStreetMap
+  if (!greenNet) greenNet = fetch('/data/green.json').then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+    .then(g => (greenG = window.WaymarkPlanner.prepare(g))).catch(e => { greenNet = null; throw e; });
+  return greenNet;
+}
+async function spineCandidate(plan) {
+  const o = [state.start[1], state.start[0]], w = WaymarkPlanner.waypoints(plan, o);
+  const body = baseBody(w.pts); body.radiuses = w.radiuses;
+  const r = toRoute((await ors('/v2/directions/foot-walking/geojson', body)).features[0], false);
+  r.via = plan.names; r.plan = { kind: plan.kind, laps: (plan.legs.find(l => l.park) || {}).laps || 0, text: WaymarkPlanner.describe(plan) };
+  return tidy(r, 300); // only short spurs: an out-and-back is meant to come back
+}
 async function anchorCandidate(plan) {
   const o = [state.start[1], state.start[0]], pts = [o, ...plan.way, o];
   const body = baseBody(pts); body.radiuses = pts.map(() => 350);
@@ -163,11 +177,16 @@ async function anchorCandidate(plan) {
 }
 // Known good laps (traced from real runs) – used as the lap shape when available
 const KNOWN_LAPS = { 'Victoria Park': [[-0.04178, 51.53722], [-0.04266, 51.53686], [-0.04335, 51.53645], [-0.04381, 51.53626], [-0.04463, 51.53563], [-0.04638, 51.53524], [-0.04728, 51.53502], [-0.04777, 51.53518], [-0.04947, 51.53588], [-0.05014, 51.536], [-0.05062, 51.53599], [-0.05107, 51.53587], [-0.05135, 51.53569], [-0.05156, 51.53529], [-0.05143, 51.53495], [-0.0512, 51.5348], [-0.05039, 51.5345], [-0.04511, 51.5327], [-0.0444, 51.53265], [-0.04385, 51.53275], [-0.0432, 51.53296], [-0.0423, 51.53333], [-0.04222, 51.53346], [-0.04236, 51.53388], [-0.0421, 51.53402], [-0.04179, 51.53407], [-0.04153, 51.53406], [-0.04101, 51.53388], [-0.04082, 51.53388], [-0.03852, 51.53453], [-0.03623, 51.53539], [-0.03447, 51.53641], [-0.033, 51.53694], [-0.03148, 51.53765], [-0.03079, 51.53807], [-0.02976, 51.53895], [-0.02927, 51.53974], [-0.02894, 51.54049], [-0.02906, 51.54098], [-0.02939, 51.54148], [-0.03017, 51.54242], [-0.03054, 51.54277], [-0.03113, 51.54317], [-0.03203, 51.54367], [-0.03261, 51.54395], [-0.03283, 51.54401], [-0.03299, 51.54399], [-0.0353, 51.54255], [-0.03742, 51.54114], [-0.04123, 51.53757], [-0.04152, 51.53737], [-0.04368, 51.5363]] };
+function knownLap(p) { // a lap traced on the park's own paths: hand-traced first, then from the green data
+  if (KNOWN_LAPS[p.name]) return KNOWN_LAPS[p.name];
+  const g = greenG && greenG.parks.find(q => q.loop && q.name === p.name && (!p.c || hav(q.c, p.c) < 2000));
+  return g ? g.loop.pts : null;
+}
 function anchorParks(S, radius, long) {
   const o = [S[1], S[0]];
   return PARKS.filter(p => p[3] >= (long ? 350 : 180) && hav(o, [p[2], p[1]]) < radius).map(p => ({
     name: p[0], c: [p[2], p[1]], r: p[3], size: p[3] * 2, away: hav(o, [p[2], p[1]])
-  })).sort((a, b) => long ? (KNOWN_LAPS[b.name] ? 1 : 0) - (KNOWN_LAPS[a.name] ? 1 : 0) || b.size - a.size : (a.away - Math.min(a.size, 2000) * 0.5) - (b.away - Math.min(b.size, 2000) * 0.5));
+  })).sort((a, b) => long ? (knownLap(b) ? 1 : 0) - (knownLap(a) ? 1 : 0) || b.size - a.size : (a.away - Math.min(a.size, 2000) * 0.5) - (b.away - Math.min(b.size, 2000) * 0.5));
 }
 const ringLen = R => { let L = 0; for (let i = 1; i < R.length; i++) L += hav(R[i - 1], R[i]); return L; };
 function resample(R, n) { // n points evenly spaced along a ring of [lng,lat]
@@ -195,7 +214,8 @@ async function parkOutline(p) { // real park boundary from OpenStreetMap (Nomina
   return null;
 }
 function lapPlan(p, outline) { // waypoints just inside the boundary, in order round the park
-  if (KNOWN_LAPS[p.name]) { const K = KNOWN_LAPS[p.name]; return { wps: K.filter((_, i) => i % 4 === 0), radius: 60 }; }
+  const K = knownLap(p);
+  if (K) { const step = Math.max(1, Math.round(K.length / 14)); return { wps: K.filter((_, i) => i % step === 0), radius: 60 }; }
   if (outline && outline.length > 4) {
     const c = [outline.reduce((a, q) => a + q[0], 0) / outline.length, outline.reduce((a, q) => a + q[1], 0) / outline.length];
     const n = Math.max(8, Math.min(16, Math.round(ringLen(outline) / 250)));
@@ -205,9 +225,9 @@ function lapPlan(p, outline) { // waypoints just inside the boundary, in order r
   const wps = []; for (let k = 0; k < 10; k++) wps.push(destPoint(p.c[1], p.c[0], k * 36, p.r * 0.75));
   return { wps, radius: 200 };
 }
-function tidy(r) { // strip in-and-back spurs from a finished route and keep its numbers in step
+function tidy(r, maxSpur) { // strip in-and-back spurs from a finished route and keep its numbers in step
   const before = ringLen(r.coords); if (before < 50) return r;
-  const c = removeSpurs(r.coords.slice()), after = ringLen(c);
+  const c = maxSpur ? WaymarkPlanner.trimSpurs(r.coords, maxSpur) : removeSpurs(r.coords.slice()), after = ringLen(c);
   if (after < before * 0.995) {
     const k = after / before;
     Object.assign(r, { coords: c, distance: r.distance * k, ascent: r.ascent * k, descent: r.descent * k, turns: Math.round(r.turns * k), trimmed: before - after });
@@ -506,7 +526,7 @@ async function parkCandidate(p, target, finishAtPark, outline, scenic) {
     coords, distance, ascent: ap.ascent + back.ascent + laps * lap.ascent, descent: ap.descent + back.descent + laps * lap.descent,
     turns: ap.turns + back.turns + laps * lap.turns, main: mix('main'), off: mix('off'), rough: mix('rough'), overlap: 0, via: ap.via,
     roads: [...(ap.roads || []), ...(back.roads || []), ...(lap.roads || []).map(x => ({ ...x, dist: x.dist * laps }))],
-    park: { name: p.name, lap: lap.distance, laps, approach: ap.distance, back: back.distance, finish: finishAtPark, scenic: !!ap.via, traced: !!KNOWN_LAPS[p.name] || !!outline }
+    park: { name: p.name, lap: lap.distance, laps, approach: ap.distance, back: back.distance, finish: finishAtPark, scenic: !!ap.via, traced: !!knownLap(p) || !!outline }
   };
 }
 
@@ -697,9 +717,15 @@ function score(r, target) {
   const t = TYPES[state.type], w = t.w, km = r.distance / 1000;
   const climb = r.ascent / km, turnsKm = r.turns / km, distErr = Math.abs(r.distance - target) / target;
   const fixed = state.shape === 'oneway' && state.finish;
-  r.penalty = w.climb * climb + w.main * r.main + w.off * r.off + w.overlap * r.overlap +
+  r.penalty = w.climb * climb + w.main * r.main + w.off * r.off + w.overlap * r.overlap * (r.plan && /park|out-back/.test(r.plan.kind) ? 0.3 : 1) +
     (fixed ? 0 : w.dist * distErr) + w.turns * turnsKm + w.rough * r.rough;
   r.green = greenShare(r.coords);
+  if (greenG && (state.shape === 'loop' || state.shape === 'outback')) { // "would someone run this?"
+    const kind = r.plan ? r.plan.kind : state.shape === 'outback' ? 'out-back' : 'loop', laps = r.plan && r.plan.laps;
+    r.nat = WaymarkPlanner.metrics(greenG, r.coords, kind); r.green = r.nat.green; // traced green data beats the hand list
+    r.natural = WaymarkPlanner.isNatural(r.nat, kind, laps);
+    r.penalty += 0.25 * WaymarkPlanner.naturalPenalty(r.nat, kind, laps) + (r.natural ? 0 : 40);
+  }
   if (r.park && r.park.laps > 5) r.penalty += (r.park.laps - 5) * 10; // too many laps gets dull
   r.penalty += state.tweak.climb * climb - state.tweak.green * r.green;
   if (state.bias) { // when adjusting, stay close to the route being adjusted
@@ -713,19 +739,20 @@ function score(r, target) {
   r.penalty += 3 * turnsKm; // fewer turns reads as a more natural route for any run
   if (wkOn()) { r.wk = effortStats(r, state.workout); r.penalty += 8 * r.wk.climbKm + 6 * r.wk.turnsKm; }
   r.penalty += (12 + 10 * state.tweak.simple) * r.zig + state.tweak.simple * 3 * turnsKm;
+
   r.climb = climb; r.distErr = distErr;
   const why = [];
   if (r.wk) why.push(`hard parts: ${Math.round(r.wk.climb)} m climb, ${r.wk.turnsKm.toFixed(1)} sharp turns per km`);
   if (r.meet) { const d = Math.abs(r.meet.you - r.meet.friend); why.push(d < 300 ? 'even split' : `${fmtKm(d)} km difference between you`); }
   const sim = similarTo(r); if (sim) why.push(`like your “${sim.name}” (${pct(sim.share)} shared)`);
-  if (r.via && r.via.length) why.push('via ' + r.via.join(', '));
+  if (r.plan) why.push(r.plan.text); else if (r.via && r.via.length) why.push('via ' + r.via.join(', '));
   if (r.green >= 0.2) why.push(`${pct(r.green)} in parks or by water`);
   if (r.off >= 0.25 && r.green < 0.2) why.push(`${pct(r.off)} on footpaths`);
   if (state.type === 'hills') why.push(`${Math.round(r.ascent)} m of climbing`);
   else if (climb < 3) why.push('very flat'); else if (climb > 8) why.push('hilly for London');
   if (r.main < 0.1) why.push('few main roads'); else if (r.main > 0.3) why.push(`${pct(r.main)} on main roads`);
   if (state.type === 'tempo' || turnsKm > 4.5) why.push(`${turnsKm.toFixed(1)} turns per km`);
-  if (r.overlap > 0.15) why.push(`${pct(r.overlap)} repeated ground`);
+  if (r.overlap > 0.15 && !(r.plan && /park|out-back/.test(r.plan.kind))) why.push(`${pct(r.overlap)} repeated ground`); // laps and out-and-backs repeat on purpose
   if (r.zig * km >= 3 && !r.park) why.push(`${Math.round(r.zig * km)} sharp turn-backs`);
   if (r.rough > 0.1) why.push(`${pct(r.rough)} unpaved`);
   if (!fixed && distErr > 0.06) why.push(`${fmtKm(Math.abs(r.distance - target))} km ${r.distance > target ? 'over' : 'under'}`);
@@ -738,7 +765,7 @@ let map = null, startMk = null, finishMk = null, friendMk = null, lines = [], av
 function initMap() {
   if (!window.L) { setStatus('Map library failed to load. Check your connection.', true); return; }
   map = L.map('map', { zoomControl: true }).setView(state.start || LONDON, state.start ? 14 : 11);
-  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap contributors' }).addTo(map);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap contributors · green paths from OpenStreetMap via Overture Maps (ODbL)' }).addTo(map);
   map.on('click', e => {
     const p = [e.latlng.lat, e.latlng.lng];
     if (state.picking === 'finish') { state.finish = p; state.picking = 'start'; drawMarkers(); renderFinish(); }
@@ -1282,14 +1309,15 @@ async function go(adjusting) {
       const long = target >= 15000, finish = state.parkEnd === 'park';
       const radius = long ? Math.min(9000, target * 0.35) : Math.min(3000, Math.max(1500, target * 0.25));
       setStatus('Finding parks near your start…');
+      await greenData().catch(() => {}); // traced park laps, if available
       let parks = anchorParks(state.start, radius, long).slice(0, 4), outlines = [];
       if (!parks.length) { parks = (await findParks(state.start[0], state.start[1], radius)).slice(0, 4).map(x => ({ ...x, r: x.size / 2 })); }
       for (const p of parks) { // one at a time: the outline service allows one request per second
         checkAbort();
         setStatus(`Tracing the outline of ${p.name}…`);
         const cached = store.get('outline_' + p.name, null);
-        outlines.push(KNOWN_LAPS[p.name] ? null : await parkOutline(p));
-        if (!cached && !KNOWN_LAPS[p.name]) await sleep(1100);
+        outlines.push(knownLap(p) ? null : await parkOutline(p));
+        if (!cached && !knownLap(p)) await sleep(1100);
       }
       setStatus(`Mapping laps of ${parks.map(p => p.name).join(', ')}…`);
       const res = await Promise.allSettled(parks.map((p, i) => parkCandidate(p, target, finish, outlines[i], state.scenic === 'on')));
@@ -1319,10 +1347,19 @@ async function go(adjusting) {
       setStatus('Routing to your finish…'); routes = await fixedFinish();
     } else {
       const seed = Math.floor(Math.random() * 1000), b0 = Math.random() * 360;
-      const plans = state.shape === 'loop' ? anchorPlans(state.start, target, state.vias.length ? 5 : state.greenPref === 'low' ? 2 : 4, state.vias) : [];
-      const nRand = state.vias.length ? 0 : plans.length ? (state.greenPref === 'high' ? 3 : 4) : CANDIDATES;
-      setStatus(plans.length ? `Building ${plans.length} green routes via nearby parks and paths, plus ${nRand} others…` : `Trying ${CANDIDATES} routes and checking distance, climb and surfaces…`);
-      const res = await Promise.allSettled([...plans.map(anchorCandidate), ...Array.from({ length: nRand }, (_, i) => candidate(i, target, seed, b0))]);
+      // Loops start from London's green spines: towpaths, river paths, old railway walks and park laps.
+      let spines = [];
+      if (state.shape === 'loop' && !state.vias.length) {
+        try { spines = WaymarkPlanner.plan(await greenData(), [state.start[1], state.start[0]], target, { max: state.greenPref === 'low' ? 3 : 5 }); }
+        catch (e) { spines = []; } // no green data: fall back to the older planners below
+        checkAbort();
+      }
+      const plans = state.shape === 'loop' && spines.length < 3 ? anchorPlans(state.start, target, state.vias.length ? 5 : state.greenPref === 'low' ? 2 : 4, state.vias) : [];
+      // random round trips are a last resort: they're the back-street staircases
+      const nRand = state.vias.length ? 0 : spines.length >= 3 ? (state.greenPref === 'low' ? 2 : 1) : plans.length ? (state.greenPref === 'high' ? 3 : 4) : CANDIDATES;
+      setStatus(spines.length ? `Building ${spines.length} routes along ${[...new Set(spines.flatMap(p => p.names))].slice(0, 3).join(', ')}…`
+        : plans.length ? `Building ${plans.length} green routes via nearby parks and paths, plus ${nRand} others…` : `Trying ${CANDIDATES} routes and checking distance, climb and surfaces…`);
+      const res = await Promise.allSettled([...spines.map(spineCandidate), ...plans.map(anchorCandidate), ...Array.from({ length: nRand }, (_, i) => candidate(i, target, seed, b0))]);
       routes = res.filter(x => x.status === 'fulfilled' && x.value).map(x => x.value);
       if (!routes.length) { const e = res.find(x => x.status === 'rejected'); throw e ? e.reason : new Error('No routes found'); }
     }
