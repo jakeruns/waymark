@@ -4,7 +4,7 @@
 // Only numbers, choices and a short note are accepted, so this can't be used as a general Claude API.
 // Env: ANTHROPIC_API_KEY (required), WAYMARK_PASSCODE (optional).
 import Anthropic from '@anthropic-ai/sdk';
-import { json, checkPass, readJSON } from '../lib/common.mjs';
+import { json, checkPass, readJSON, checkAccount } from '../lib/common.mjs';
 import '../../public/plan-core.js';
 
 const P = globalThis.WaymarkPlan;
@@ -106,6 +106,7 @@ export default async (req) => {
   if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405);
   if (!process.env.ANTHROPIC_API_KEY) return json({ error: 'Plan building is not set up on the server yet (ANTHROPIC_API_KEY is missing).' }, 503);
   const denied = checkPass(req); if (denied) return denied;
+  const limited = await checkAccount(req, 'plan', 40); if (limited) return limited;
   let body; try { body = await readJSON(req, 8_000); } catch (e) { return json({ error: e.message }, e.status || 400); }
   const prof = cleanProfile(body.profile);
   if (!prof) return json({ error: 'Some plan details are missing or not valid.' }, 400);

@@ -81,7 +81,7 @@ input:focus-visible,button:focus-visible,a:focus-visible,textarea:focus-visible{
   <!-- 1. Set your goal -->
   <section id="vSetup" hidden>
     <div class="top">
-      <div class="bar"><a href="/">‹ Routes</a><span>Training plan</span></div>
+      <div class="bar"><a href="/">‹ Routes</a><a href="#account" class="acctLink" hidden>Sign in</a></div>
       <h1>Build my plan</h1>
       <span style="font-size:15px;opacity:.92">Claude writes a plan for your race, and every run gets a green route.</span>
     </div>
@@ -125,7 +125,7 @@ input:focus-visible,button:focus-visible,a:focus-visible,textarea:focus-visible{
   <!-- 2. The week -->
   <section id="vWeek" hidden>
     <div class="top">
-      <div class="bar"><a href="/">‹ Routes</a><a href="#setup">Goal</a></div>
+      <div class="bar"><a href="/">‹ Routes</a><span style="display:flex;gap:18px"><a href="#account" class="acctLink" hidden>Sign in</a><a href="#setup">Goal</a></span></div>
       <span id="wkRace" style="font-size:14px;opacity:.9"></span>
       <h1 id="wkTitle"></h1>
       <div class="meta" id="wkMeta"></div>
@@ -171,7 +171,41 @@ input:focus-visible,button:focus-visible,a:focus-visible,textarea:focus-visible{
       </div>
     </main>
   </section>
+
+  <!-- Account -->
+  <section id="vAccount" hidden>
+    <div class="top">
+      <div class="bar"><a id="acctBack" href="#">‹ Back</a><span>Account</span></div>
+      <h1 id="acctTitle">Sign in</h1>
+      <span id="acctSub" style="font-size:15px;opacity:.92">Save your plan, runs and favourite routes, and use them on any device.</span>
+    </div>
+    <main>
+      <div class="card" id="acctOut">
+        <form id="emailForm">
+          <p class="lbl"><label for="acctEmail">Your email</label></p>
+          <input type="email" id="acctEmail" autocomplete="email" inputmode="email" placeholder="you@example.com" required style="width:100%;min-height:44px;padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:var(--chip)">
+          <button class="primary" style="width:100%;margin-top:10px" id="sendCode">Email me a sign-in code</button>
+        </form>
+        <form id="codeForm" hidden style="margin-top:14px">
+          <p class="lbl"><label for="acctCode">Code from the email</label></p>
+          <input type="text" id="acctCode" autocomplete="one-time-code" inputmode="numeric" placeholder="123456" maxlength="12">
+          <button class="primary" style="width:100%;margin-top:10px">Sign in</button>
+          <p class="sub">Or tap the link in the email. No password needed.</p>
+        </form>
+        <p class="status" id="acctStatus" role="status"></p>
+      </div>
+      <div class="card" id="acctIn" hidden>
+        <p class="lbl">Signed in</p>
+        <p style="margin:0" id="acctEmailTxt"></p>
+        <p class="sub">Your plan, ticked-off runs and favourite routes are saved to your account and sync to any device you sign in on.</p>
+        <div class="row" style="margin-top:12px"><button type="button" id="syncNow">Sync now</button><button type="button" id="signOut">Sign out</button></div>
+        <p class="status" id="syncStatus" role="status"></p>
+      </div>
+      <p class="sub" style="text-align:center">Signing in on a new device brings your saved plan with you, replacing what is on that device.</p>
+    </main>
+  </section>
 </div>
+<script src="/account.js"></script>
 <script src="/plan-core.js"></script>
 <script src="/fitness.js"></script>
 <script src="/plan.js"></script>

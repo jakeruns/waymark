@@ -19,6 +19,9 @@ const setStatus = (id, t, err) => { const s = $(id); s.textContent = t; s.classL
 let plan = store.get('plan', null);
 let done = store.get('planDone', {});
 let runs = store.get('planRuns', []);
+const A = window.WaymarkAccount;
+let afterSignIn = null; // where to go once signed in
+function reloadState() { plan = store.get('plan', null); done = store.get('planDone', {}); runs = store.get('planRuns', []); setup = { ...defaultSetup(), ...store.get('planSetup', {}) }; }
 const saveRuns = () => { runs = runs.sort((a, b) => b.t - a.t).slice(0, 3000); store.set('planRuns', runs.map(r => ({ t: r.t, km: +r.km.toFixed(2), sec: Math.round(r.sec) }))); };
 
 // ---------- 1. goal ----------
@@ -84,8 +87,11 @@ function readSetup() {
 async function askClaude(profile, from, to) {
   const h = { 'Content-Type': 'application/json' }, pass = String(store.get('pass', '') || '');
   if (pass) h['X-Waymark-Pass'] = pass;
+  const t = A && await A.token(); if (t) h.Authorization = 'Bearer ' + t;
   const res = await fetch('/api/plan', { method: 'POST', headers: h, body: JSON.stringify({ profile, from, to }) });
   let data = null; try { data = JSON.parse(await res.text()); } catch (e) {}
+  if (res.status === 401 && data && data.error === 'signin') throw Object.assign(new Error('Sign in to build a plan with Claude.'), { stop: true, signin: true });
+  if (res.status === 429 && data && data.error) throw Object.assign(new Error(data.error), { stop: true });
   if (res.status === 401) throw Object.assign(new Error('This Waymark needs a passcode. Enter it in Settings on the Routes page.'), { stop: true });
   if (res.status === 503 || res.status === 404) throw Object.assign(new Error((data && data.error) || 'Claude is not set up on this site yet.'), { stop: true });
   if (!res.ok || !data || data.error) throw new Error((data && data.error) || 'Claude could not be reached.');
@@ -93,6 +99,7 @@ async function askClaude(profile, from, to) {
 }
 
 async function build() {
+  if (A) { const c = await A.config(); if (c.accounts && !A.current()) { afterSignIn = '#setup'; location.hash = '#account'; setStatus('#acctStatus', 'Sign in first, then Claude builds your plan. Your plan is saved to your account.'); return; } }
   let profile, fw;
   try { profile = { ...readSetup(), today: todayIso() }; fw = P.framework(profile); } catch (e) { setStatus('#buildStatus', e.message, true); return; }
   const pc = P.paces(profile);
@@ -260,9 +267,10 @@ $('#oneRun').onchange = async e => {
 };
 
 // ---------- screens ----------
-function show(id) { ['#vSetup', '#vWeek', '#vSession'].forEach(v => { $(v).hidden = v !== id; }); window.scrollTo(0, 0); }
+function show(id) { ['#vSetup', '#vWeek', '#vSession', '#vAccount'].forEach(v => { $(v).hidden = v !== id; }); window.scrollTo(0, 0); }
 function route() {
   const h = location.hash;
+  if (h === '#account') { show('#vAccount'); renderAccount(); return; }
   if (!plan || h === '#setup') { show('#vSetup'); renderSetup(); $('#build').textContent = plan ? 'Rebuild my plan' : 'Build my plan'; return; }
   let m = /^#s(\d{4}-\d{2}-\d{2})$/.exec(h);
   if (m) { show('#vSession'); renderSession(m[1]); return; }
@@ -270,7 +278,57 @@ function route() {
   const n = m ? Math.min(plan.weeks.length, Math.max(1, +m[1])) : currentWeek();
   show('#vWeek'); renderWeek(n);
 }
+// ---------- account ----------
+let lastView = '#';
+addEventListener('hashchange', () => { if (location.hash !== '#account') lastView = location.hash || '#'; });
+function renderAccount() {
+  const s = A.current();
+  $('#acctBack').href = lastView === '#account' ? '#' : lastView;
+  $('#acctOut').hidden = !!s; $('#acctIn').hidden = !s;
+  $('#acctTitle').textContent = s ? 'Your account' : 'Sign in';
+  if (s) $('#acctEmailTxt').textContent = s.email || '';
+}
+async function renderAcctLinks() {
+  const c = await A.config(), s = A.current();
+  document.querySelectorAll('.acctLink').forEach(a => { a.hidden = !c.accounts; a.textContent = s ? 'Account' : 'Sign in'; });
+}
+let pendingEmail = '';
+if (A) {
+  $('#emailForm').onsubmit = async e => {
+    e.preventDefault(); pendingEmail = $('#acctEmail').value.trim(); if (!pendingEmail) return;
+    $('#sendCode').disabled = true; setStatus('#acctStatus', 'Sending…');
+    try { await A.sendCode(pendingEmail); $('#codeForm').hidden = false; $('#acctCode').focus(); setStatus('#acctStatus', `We've emailed ${pendingEmail}. It can take a minute; check spam too.`); }
+    catch (err) { setStatus('#acctStatus', err.message, true); }
+    $('#sendCode').disabled = false;
+  };
+  $('#codeForm').onsubmit = async e => {
+    e.preventDefault(); setStatus('#acctStatus', 'Signing in…');
+    try { await A.verify(pendingEmail || $('#acctEmail').value, $('#acctCode').value); await signedIn(); }
+    catch (err) { setStatus('#acctStatus', err.message, true); }
+  };
+  $('#signOut').onclick = async () => { await A.signOut(); setStatus('#acctStatus', 'Signed out. Your plan stays on this device.'); renderAccount(); renderAcctLinks(); };
+  $('#syncNow').onclick = async () => {
+    setStatus('#syncStatus', 'Syncing…');
+    try { const r = await A.sync(); if (r === 'pulled') reloadState(); setStatus('#syncStatus', r === 'pulled' ? 'Brought in your saved plan.' : 'All saved.'); }
+    catch (err) { setStatus('#syncStatus', err.message, true); }
+  };
+}
+async function signedIn() {
+  setStatus('#acctStatus', '');
+  try { const r = await A.sync(); if (r === 'pulled') reloadState(); } catch (err) { console.warn(err.message); }
+  renderAcctLinks();
+  const to = afterSignIn || (plan ? '#w' + currentWeek() : '#setup'); afterSignIn = null;
+  if (location.hash === to) route(); else location.hash = to;
+}
+async function startAccounts() {
+  if (!A) return;
+  try { if (await A.fromLink()) { await signedIn(); } } catch (err) { location.hash = '#account'; setStatus('#acctStatus', err.message, true); }
+  renderAcctLinks();
+  A.autoSync(() => { reloadState(); route(); });
+}
+
 addEventListener('hashchange', route);
 route();
+startAccounts();
 if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('/sw.js').catch(() => {});
 }

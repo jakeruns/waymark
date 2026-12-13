@@ -37,6 +37,15 @@ python3 ../scripts/build_spines.py . ../public/data/green.json
 - `public/fitness.js` reads Garmin and Strava exports (zip, .fit, .gpx, .tcx) on the device to fill in km a week, longest run and easy pace. Only those totals are sent to Claude. Uploaded runs also tick off sessions.
 - Each session's "Find a route" opens the route finder with the run type, distance and workout set (`/?session=...`), and searches straight away if a start is saved.
 
+## Accounts (optional)
+
+Set `SUPABASE_URL` and `SUPABASE_ANON_KEY` (the publishable key) in Netlify to turn on email sign-in.
+
+- `public/account.js` signs people in with an emailed code or link, then keeps their plan, ticked-off runs, uploaded run totals, pace and favourite routes in one row of the `plans` table. Row-level security means each person reads and writes only their own row.
+- With accounts on, Ask Claude and plan building need sign-in, and each person gets a daily allowance (60 questions, 40 plan requests, which is about 5 plan builds). Counts are kept in Netlify Blobs.
+- `/api/config` tells the browser whether accounts are on.
+- Supabase's own email only reaches the project team, so set up custom SMTP (for example Resend) before inviting friends. Add `{{ .Token }}` to the Magic Link and Confirm signup email templates, so people using the installed app can type the code.
+
 ## Deploying on Netlify
 
 Netlify Functions need a Git or CLI deploy (drag-and-drop doesn't build them).

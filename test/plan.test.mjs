@@ -201,3 +201,20 @@ test('checkWeek tidies Claude quirks: 0 km "rest" runs, empty workouts, workouts
   assert.equal(c.days[5].type, 'rest');
   assert.equal(c.days[6].km, wk.long); assert.equal(P.wkTotal(c.days[6].workout), wk.long);
 });
+
+test('accounts: when on, Claude features need sign-in and /api/config says where', async () => {
+  const config = (await import('../netlify/functions/config.mjs')).default;
+  assert.deepEqual(await (await config()).json(), { accounts: false });
+  process.env.SUPABASE_URL = 'https://test.supabase.co/'; process.env.SUPABASE_ANON_KEY = 'sb_publishable_test';
+  try {
+    assert.deepEqual(await (await config()).json(), { accounts: true, supabaseUrl: 'https://test.supabase.co', supabaseKey: 'sb_publishable_test' });
+    const no = await plan(post({ profile: base, from: 1, to: 3 }));
+    assert.equal(no.status, 401); assert.equal((await no.json()).error, 'signin');
+    assert.equal((await plan(post({ profile: base, from: 1, to: 3 }, { authorization: 'Bearer wrong-token-0123456789abcdef' }))).status, 401);
+    const yes = await plan(post({ profile: base, from: 1, to: 3 }, { authorization: 'Bearer good-token-0123456789abcdef' }));
+    assert.equal(yes.status, 200); assert.equal((await readJSON(yes)).weeks.length, 3);
+    const claude = (await import('../netlify/functions/claude.mjs')).default;
+    const ask = new Request('https://waymark.test/api/claude', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ messages: [{ role: 'user', content: 'hi' }] }) });
+    assert.equal((await claude(ask)).status, 401);
+  } finally { delete process.env.SUPABASE_URL; delete process.env.SUPABASE_ANON_KEY; }
+});

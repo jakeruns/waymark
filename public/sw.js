@@ -2,8 +2,8 @@
 // - The page itself: network first, so new versions show straight away; saved copy if offline.
 // - Fonts: saved after first use, so the app opens fast.
 // - Routing, search, Claude (/api/...) and map tiles: always live, never stored.
-const VERSION = 'waymark-v5';
-const SHELL = ['/', '/index.html', '/app.js', '/planner.js', '/plan.html', '/plan.js', '/plan-core.js', '/fitness.js', '/data/green.json', '/vendor/leaflet/leaflet.js', '/vendor/leaflet/leaflet.css', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/apple-touch-icon.png'];
+const VERSION = 'waymark-v6';
+const SHELL = ['/', '/index.html', '/app.js', '/planner.js', '/plan.html', '/plan.js', '/plan-core.js', '/fitness.js', '/account.js', '/data/green.json', '/vendor/leaflet/leaflet.js', '/vendor/leaflet/leaflet.css', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/apple-touch-icon.png'];
 const STATIC_HOSTS = ['fonts.googleapis.com', 'fonts.gstatic.com'];
 
 self.addEventListener('install', e => {

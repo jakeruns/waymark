@@ -70,6 +70,10 @@ export function installMockFetch(log = []) {
     if (url.startsWith('https://api.heigit.org/openrouteservice/')) return ok(fakeRoute(reqBody));
     if (url.startsWith('https://api.heigit.org/pelias/')) return ok({ features: [{ geometry: { coordinates: [-0.0553, 51.5345] }, properties: { label: 'Broadway Market, London' } }] });
     if (url.startsWith('https://api.anthropic.com/')) return ok(fakeClaude(reqBody));
+    if (url === 'https://test.supabase.co/auth/v1/user') { // a fake Supabase sign-in check
+      return headers.get('authorization') === 'Bearer good-token-0123456789abcdef' && headers.get('apikey') === 'sb_publishable_test'
+        ? ok({ id: 'user-1', email: 'runner@example.com' }) : new Response('{"msg":"bad jwt"}', { status: 401 });
+    }
     return real(input, init);
   };
   return () => { globalThis.fetch = real; };

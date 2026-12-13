@@ -297,11 +297,15 @@ function apiHeaders() { const h = { 'Content-Type': 'application/json' }; if (pa
 function needPass() { $('#passBox').hidden = false; $('#settings').open = true; renderPass(); return new Error('This Waymark needs a passcode. Enter it in Settings.'); }
 async function api(path, opts, what) { // fetch from our own functions, with friendly errors
   let res;
-  try { res = await fetch(API + path, { headers: apiHeaders(), ...opts, signal: runCtl ? runCtl.signal : undefined }); }
+  const headers = apiHeaders();
+  if (path === '/claude' && window.WaymarkAccount) { const t = await window.WaymarkAccount.token(); if (t) headers.Authorization = 'Bearer ' + t; }
+  try { res = await fetch(API + path, { headers, ...opts, signal: runCtl ? runCtl.signal : undefined }); }
   catch (e) { if (e.name === 'AbortError') throw e; throw new Error(`Could not reach ${what}. Check your connection.`); }
   let data = null; try { data = await res.json(); } catch (e) {}
   if (!res.ok) {
     if (res.status === 401 && data && data.error === 'passcode') throw needPass();
+    if (res.status === 401 && data && data.error === 'signin') throw new Error('Sign in to use Ask Claude: open Training plan, then Sign in at the top.');
+    if (res.status === 429 && path === '/claude' && data && typeof data.error === 'string') throw new Error(data.error);
     const msg = data && data.error ? (data.error.message || data.error) : 'error ' + res.status;
     const err = new Error(res.status === 429 ? `Too many requests to ${what} just now. Wait a minute and try again.` : `${what[0].toUpperCase() + what.slice(1)}: ${msg}`);
     err.status = res.status; throw err;
@@ -1501,6 +1505,7 @@ setDist(state.dist); renderWorkout(); renderTypes(); renderGreens(); renderShape
 if (state.start) $('#startTxt').textContent = `Start: saved point (${state.start[0].toFixed(4)}, ${state.start[1].toFixed(4)})`;
 initMap();
 if (state.results.length) drawRoutes();
+if (window.WaymarkAccount) window.WaymarkAccount.autoSync(() => { state.favs = cleanFavs(store.get('favs', [])); $('#pace').value = store.get('pace', '5:45'); renderViews(); renderResults(); });
 if (planSession) {
   if (state.start) { setStatus(`From your plan: ${planSession.title}.`); go(); }
   else setStatus(`From your plan: ${planSession.title}. Set your start, then press Find routes.`);

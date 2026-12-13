@@ -2,7 +2,7 @@
 // can only be used to adjust Waymark routes, not as a general-purpose Claude API.
 // Env: ANTHROPIC_API_KEY (required), WAYMARK_PASSCODE (optional).
 import Anthropic from '@anthropic-ai/sdk';
-import { json, checkPass, readJSON } from '../lib/common.mjs';
+import { json, checkPass, readJSON, checkAccount } from '../lib/common.mjs';
 
 const MODELS = { haiku: 'claude-haiku-5-5', sonnet: 'claude-sonnet-5-5' };
 const MAX_TURNS = 13, MAX_CHARS = 12_000, MAX_TOTAL = 40_000;
@@ -68,6 +68,7 @@ export default async (req) => {
   if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405);
   if (!process.env.ANTHROPIC_API_KEY) return json({ error: 'Ask Claude is not set up on the server yet (ANTHROPIC_API_KEY is missing).' }, 503);
   const denied = checkPass(req); if (denied) return denied;
+  const limited = await checkAccount(req, 'ask', 60); if (limited) return limited;
   let msg; try { msg = await readJSON(req, 120_000); } catch (e) { return json({ error: e.message }, e.status || 400); }
   const messages = cleanMessages(msg.messages);
   if (!messages) return json({ error: 'That request was too long or badly formed.' }, 400);
