@@ -112,7 +112,7 @@ async function build() {
   await Promise.all([0, 1, 2].map(async () => { while (queue.length) await work(queue.shift()); }));
   const weeks = fw.weeks.map((w, i) => {
     const cw = got[w.n];
-    if (cw) { const c = P.checkWeek(fw, i, cw.sessions, pc); if (!c.ok) console.warn('Week', w.n, 'kept standard:', c.why); return { n: w.n, note: c.ok ? String(cw.note || '').slice(0, 120) : '', days: c.days, by: c.ok ? 'claude' : 'standard' }; }
+    if (cw) { const c = P.checkWeek(fw, i, cw.sessions, pc); if (!c.ok) console.warn('Week', w.n, 'kept standard:', c.why, JSON.stringify(cw.sessions)); return { n: w.n, note: c.ok ? String(cw.note || '').slice(0, 120) : '', days: c.days, by: c.ok ? 'claude' : 'standard' }; }
     return { n: w.n, note: '', days: P.standardWeek(fw, i, pc), by: 'standard' };
   });
   plan = { profile, fw, pc, weeks, built: Date.now() };

@@ -193,12 +193,22 @@
       const d = DAYS.indexOf(String(s && s.day).slice(0, 3));
       if (d < 0 || !TYPES.includes(s.type)) continue;
       if (s.type !== 'rest' && !fw.runDays.includes(d) && !(wk.raceWeek && d === fw.raceDay)) continue; // only on days they can run
-      const w = cleanWorkout(s.workout);
-      let km = s.type === 'rest' ? 0 : r1(clamp(Number(s.km) || 0, 2, 45));
-      if (w) km = wkTotal(w);
-      const title = String(s.title || '').slice(0, 60) || (s.type === 'rest' ? 'Rest day' : `${km} km ${s.type}`);
+      // Claude sometimes fills an empty workout on easy runs, or writes a rest day as a 0 km run.
+      let w = cleanWorkout(s.workout);
+      if (w && (w.reps * w.rep < 0.8 || !['tempo', 'intervals', 'hills', 'long', 'race'].includes(s.type))) w = null;
+      let km = s.type === 'rest' ? 0 : Number(s.km) || 0;
+      if (km < 1 && w) km = wkTotal(w);
+      if (km < 1) continue; // a rest day
+      km = r1(clamp(km, 1, 45));
+      if (w) { // the session's km wins: the cool-down (then warm-up) takes up any difference
+        const diff = km - wkTotal(w);
+        w.cool = r1(w.cool + diff);
+        if (w.cool < 0) { w.warm = r1(w.warm + w.cool); w.cool = 0; }
+        if (w.warm < 0) w = null;
+      }
+      const title = String(s.title || '').slice(0, 60) || `${km} km ${s.type}`;
       days[d] = { day: d, type: s.type, km, title, detail: String(s.detail || '').slice(0, 240) };
-      if (w && ['tempo', 'intervals', 'hills', 'long', 'race', 'easy'].includes(s.type)) days[d].workout = w;
+      if (w) days[d].workout = w;
     }
     const total = days.reduce((a, s) => a + s.km, 0), longest = Math.max(...days.map(s => s.km));
     if (wk.raceWeek && days[fw.raceDay].type !== 'race') { days[fw.raceDay] = std[fw.raceDay]; }

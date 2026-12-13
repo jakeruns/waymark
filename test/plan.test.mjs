@@ -185,3 +185,19 @@ test('plan function: rejects bad input before calling Claude, and honours the pa
   assert.equal((await plan(post({ profile: base, from: 1, to: 3 }))).status, 401);
   assert.equal((await plan(post({ profile: base, from: 1, to: 3 }, { 'x-waymark-pass': 'pace' }))).status, 200);
 });
+
+test('checkWeek tidies Claude quirks: 0 km "rest" runs, empty workouts, workouts that do not add up', () => {
+  const fw = P.framework(base), pc = P.paces(base), wk = fw.weeks[9];
+  const c = P.checkWeek(fw, 9, [
+    { day: 'Tue', type: 'easy', km: 8, title: '8 km easy', detail: '', workout: { warmup_km: 0, reps: 0, rep_km: 0, recovery_km: 0, cooldown_km: 0, effort: 'thr' } },
+    { day: 'Thu', type: 'tempo', km: 11, title: '11 km tempo', detail: '', workout: { warmup_km: 2, reps: 2, rep_km: 3, recovery_km: 1, cooldown_km: 2, effort: 'thr' } },
+    { day: 'Sat', type: 'easy', km: 0, title: 'Rest', detail: 'Rest.' },
+    { day: 'Sun', type: 'long', km: wk.long, title: 'Long, fast finish', detail: '', workout: { warmup_km: 3, reps: 3, rep_km: 4, recovery_km: 1, cooldown_km: 2, effort: 'mp' } },
+    { day: 'Wed', type: 'recovery', km: wk.km - 19 - wk.long, title: 'Recovery', detail: '' }
+  ], pc);
+  assert.ok(c.ok, c.why);
+  assert.equal(c.days[1].workout, undefined);
+  assert.equal(c.days[3].km, 11); assert.equal(c.days[3].workout.cool, 2);
+  assert.equal(c.days[5].type, 'rest');
+  assert.equal(c.days[6].km, wk.long); assert.equal(P.wkTotal(c.days[6].workout), wk.long);
+});
