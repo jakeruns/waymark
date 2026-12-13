@@ -1,0 +1,1404 @@
+{
+const $ = s => document.querySelector(s);
+const ORS = 'https://api.heigit.org/openrouteservice';
+const LONDON = [51.5072, -0.1276];
+const store = {
+  get(k, d) { try { const v = localStorage.getItem('rf_' + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem('rf_' + k, JSON.stringify(v)); } catch (e) {} }
+};
+
+// Run types: pace offset (s/km vs easy) and scoring weights (lower penalty = better)
+const TYPES = {
+  recovery: { name: 'Recovery', desc: 'Flattest and quietest. Favours parks and paths, avoids main roads.', pace: 45,
+    w: { climb: 4, main: 70, off: -45, overlap: 25, dist: 180, turns: 0, rough: 50 } },
+  easy: { name: 'Easy', desc: 'Relaxed. Gentle hills are fine, greener routes preferred.', pace: 0,
+    w: { climb: 1.5, main: 45, off: -30, overlap: 30, dist: 200, turns: 0, rough: 50 } },
+  long: { name: 'Long', desc: 'Hits the distance with few repeated sections. Some hills are OK.', pace: 15,
+    w: { climb: 0.8, main: 30, off: -15, overlap: 45, dist: 320, turns: 0.5, rough: 50 } },
+  tempo: { name: 'Tempo', desc: 'Flat and flowing, with fewer turns and junctions to break your rhythm.', pace: -60,
+    w: { climb: 3, main: 35, off: -20, overlap: 20, dist: 250, turns: 6, rough: 60 } },
+  hills: { name: 'Hills', desc: 'Looks for the most climbing it can find.', pace: 20,
+    w: { climb: -6, main: 30, off: -10, overlap: 15, dist: 180, turns: 0, rough: 50 } }
+};
+const SHAPES = { loop: 'Loop', outback: 'Out & back', oneway: 'One-way', parks: 'Park loops', meet: 'Meet a friend' };
+const SHAPE_DESC = { meet: 'You and a friend each run the same distance to a green meeting spot, then run together to one of your starts. Distance is what each of you runs in total.', parks: 'Laps of the longest loop round a park. For 15 km and over it picks bigger parks further out, with a green route there, like a long run out to Victoria Park.' };
+const CANDIDATES = 6;
+
+const state = {
+  type: store.get('type', 'easy'), shape: store.get('shape', 'loop'), dist: store.get('dist', 10),
+  start: store.get('start', null), greenPref: store.get('green', 'high'), parkEnd: store.get('parkEnd', 'home'), scenic: store.get('scenic', 'on'), friend: store.get('friend', null), meetEnd: store.get('meetEnd', 'me'), meetMode: store.get('meetMode', 'equal'), meetFinish: store.get('meetFinish', null), meetAt: null, avoid: store.get('avoid', []), vias: [], chat: [], workout: store.get('workout', null), tweak: { climb: 0, green: 0, simple: 0 }, bias: null, history: [], finish: null, picking: 'start', results: [], favs: store.get('favs', []), view: 'find', sel: 0
+};
+const list = () => state.view === 'favs' ? state.favs : state.results;
+
+// ---------- geometry helpers ----------
+const R = 6371000, rad = d => d * Math.PI / 180, deg = r => r * 180 / Math.PI;
+function hav(a, b) { // [lng,lat]
+  const dLat = rad(b[1] - a[1]), dLng = rad(b[0] - a[0]);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a[1])) * Math.cos(rad(b[1])) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+function destPoint(lat, lng, bearing, dist) {
+  const d = dist / R, b = rad(bearing), p1 = rad(lat), l1 = rad(lng);
+  const p2 = Math.asin(Math.sin(p1) * Math.cos(d) + Math.cos(p1) * Math.sin(d) * Math.cos(b));
+  const l2 = l1 + Math.atan2(Math.sin(b) * Math.sin(d) * Math.cos(p1), Math.cos(d) - Math.sin(p1) * Math.sin(p2));
+  return [deg(l2), deg(p2)];
+}
+function overlapShare(coords) { // share of distance re-running ground already covered
+  const seen = new Map(); let rep = 0, tot = 0;
+  for (let i = 1; i < coords.length; i++) {
+    const a = coords[i - 1], b = coords[i], len = hav(a, b);
+    const m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    const k = Math.round(m[1] / 0.00015) + ',' + Math.round(m[0] / 0.00024);
+    tot += len;
+    if (seen.has(k) && i - seen.get(k) > 15) rep += len; else if (!seen.has(k)) seen.set(k, i);
+  }
+  return tot ? rep / tot : 0;
+}
+const PARKS = [["Finsbury Park", 51.5696, -0.1034, 450], ["Clissold Park", 51.5615, -0.088, 250], ["Highbury Fields", 51.549, -0.103, 200], ["Springfield Park", 51.57, -0.059, 200], ["Victoria Park", 51.5365, -0.04, 600], ["London Fields", 51.542, -0.061, 180], ["Hackney Marshes", 51.556, -0.03, 500], ["Walthamstow Marshes", 51.572, -0.053, 400], ["Mile End Park", 51.518, -0.036, 250], ["Regent's Park", 51.5313, -0.157, 700], ["Primrose Hill", 51.539, -0.161, 250], ["Hampstead Heath", 51.56, -0.165, 900], ["Waterlow Park", 51.568, -0.145, 180], ["Highgate Wood", 51.577, -0.144, 250], ["Alexandra Park", 51.594, -0.128, 450], ["St James's Park", 51.5025, -0.134, 350], ["Green Park", 51.504, -0.142, 300], ["Hyde Park", 51.5075, -0.165, 700], ["Kensington Gardens", 51.5065, -0.179, 550], ["Holland Park", 51.503, -0.204, 300], ["Battersea Park", 51.479, -0.157, 500], ["Clapham Common", 51.461, -0.145, 550], ["Wandsworth Common", 51.456, -0.172, 450], ["Burgess Park", 51.483, -0.083, 450], ["Southwark Park", 51.495, -0.055, 300], ["Greenwich Park", 51.477, 0.0, 500], ["Brockwell Park", 51.452, -0.106, 400], ["Richmond Park", 51.443, -0.275, 2000], ["Bishops Park", 51.47, -0.215, 250], ["Coram's Fields & Russell Sq", 51.523, -0.122, 150]];
+const CORRIDORS = [{"name": "Regent's Canal", "pts": [[51.522, -0.184], [51.535, -0.155], [51.541, -0.146], [51.536, -0.125], [51.532, -0.097], [51.53638, -0.07523], [51.53555, -0.0619], [51.53629, -0.04378], [51.525, -0.034], [51.513, -0.037]]}, {"name": "River Lea towpath", "pts": [[51.54426, -0.02209], [51.55479, -0.03333], [51.56395, -0.04682], [51.57012, -0.05576], [51.586, -0.0567]]}, {"name": "Thames Embankment", "pts": [[51.51141, -0.10496], [51.51087, -0.11301], [51.50697, -0.12194], [51.50271, -0.12345], [51.493, -0.126], [51.486, -0.138], [51.484, -0.163]]}, {"name": "South Bank", "pts": [[51.504, -0.075], [51.507, -0.088], [51.508, -0.099], [51.506, -0.117], [51.496, -0.12]]}, {"name": "New River Path", "pts": [[51.56153, -0.08541], [51.55282, -0.08739], [51.54327, -0.09076]]}, {"name": "Parkland Walk", "pts": [[51.57111, -0.10771], [51.57421, -0.12202], [51.57547, -0.14036]]}, {"name": "Thames Path (Putney\u2013Barnes)", "pts": [[51.467, -0.213], [51.488, -0.229], [51.47221, -0.25308]]}];
+
+// ---------- green metrics ----------
+const GREEN_W = { low: 20, med: 55, high: 100 };
+const GREEN_LBL = { low: 'Low', med: 'Medium', high: 'High' };
+function segDist(p, a, b) { // metres from p to segment a-b, all [lng,lat]
+  const k = Math.cos(rad(p[1])), ax = (a[0] - p[0]) * k, ay = a[1] - p[1], bx = (b[0] - p[0]) * k, by = b[1] - p[1];
+  const dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy;
+  const t = L2 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / L2)) : 0;
+  return Math.hypot(ax + t * dx, ay + t * dy) * 111320;
+}
+function greenShare(coords) { // share of distance inside a park or beside a canal/river path
+  if (!coords || coords.length < 2) return 0;
+  const lats = coords.map(c => c[1]), lngs = coords.map(c => c[0]);
+  const box = [Math.min(...lngs) - .02, Math.min(...lats) - .015, Math.max(...lngs) + .02, Math.max(...lats) + .015];
+  const inBox = (la, ln) => ln > box[0] && ln < box[2] && la > box[1] && la < box[3];
+  const parks = PARKS.filter(p => inBox(p[1], p[2]));
+  const segs = []; CORRIDORS.forEach(c => c.pts.forEach((q, i) => { if (i && (inBox(q[0], q[1]) || inBox(c.pts[i - 1][0], c.pts[i - 1][1]))) segs.push([[c.pts[i - 1][1], c.pts[i - 1][0]], [q[1], q[0]]]); }));
+  let g = 0, tot = 0;
+  for (let i = 1; i < coords.length; i++) {
+    const a = coords[i - 1], b = coords[i], len = hav(a, b), m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    tot += len;
+    if (parks.some(p => hav(m, [p[2], p[1]]) < p[3] * 1.1) || segs.some(sg => segDist(m, sg[0], sg[1]) < 70)) g += len;
+  }
+  return tot ? g / tot : 0;
+}
+function cells(coords) { const s = new Set(); for (const c of coords) s.add(Math.round(c[1] / 0.0005) + ',' + Math.round(c[0] / 0.0008)); return s; }
+function similarTo(r) { // closest saved route by shared ground
+  const mine = cells(r.coords); let best = null;
+  for (const f of state.favs) {
+    if (f.id === r.id) continue;
+    const fc = f._cells || (f._cells = cells(f.coords)); let n = 0;
+    for (const k of mine) if (fc.has(k)) n++;
+    const share = n / mine.size;
+    if (share > 0.3 && (!best || share > best.share)) best = { name: f.name, share };
+  }
+  return best;
+}
+
+// ---------- green anchor routes: chain parks and canal/river stretches like a local runner would ----------
+function anchorElements(S, maxR) {
+  const o = [S[1], S[0]], els = [];
+  PARKS.forEach(p => { if (hav(o, [p[2], p[1]]) < maxR) els.push({ name: p[0], pts: [[p[1], p[2]]], len: 0, credit: Math.min(p[3] * 2, 1600) }); });
+  CORRIDORS.forEach(c => {
+    for (let i = 0; i < c.pts.length; i++) for (let j = i + 1; j < Math.min(c.pts.length, i + 5); j++) {
+      const seg = c.pts.slice(i, j + 1);
+      if (!seg.some(q => hav(o, [q[1], q[0]]) < maxR)) continue;
+      let len = 0; for (let k = 1; k < seg.length; k++) len += hav([seg[k - 1][1], seg[k - 1][0]], [seg[k][1], seg[k][0]]);
+      els.push({ name: c.name, pts: seg, len, credit: len });
+    }
+  });
+  return els;
+}
+function anchorPlans(S, target, want, required) {
+  required = required || [];
+  const els = anchorElements(S, target * 0.45); if (!els.length && !required.length) return [];
+  const o = [S[1], S[0]], ang = q => Math.atan2(q[0] - S[0], (q[1] - S[1]) * Math.cos(rad(S[0])));
+  const plans = [], seen = new Set(); let fallback = null;
+  for (let t = 0; t < 900 && plans.length < 60; t++) {
+    const extra = state.tweak.simple ? 1 : 3;
+    const k = required.length ? required.length + Math.floor(Math.random() * extra) : 1 + Math.floor(Math.random() * Math.min(state.tweak.simple ? 2 : 3, 1 + target / 6000));
+    const pick = required.slice();
+    for (let n = 0; n < k * 3 && pick.length < k && els.length; n++) {
+      const e = els[Math.floor(Math.random() * els.length)];
+      if (!pick.some(x => x.name === e.name)) pick.push(e);
+    }
+    const mid = e => e.pts[Math.floor(e.pts.length / 2)];
+    const dir = Math.random() < .5 ? 1 : -1;
+    pick.sort((a, b) => dir * (ang(mid(a)) - ang(mid(b))));
+    let prev = o, est = 0, credit = 0; const way = [];
+    for (const e of pick) {
+      let pts = e.pts.map(q => [q[1], q[0]]);
+      if (pts.length > 1 && hav(prev, pts[pts.length - 1]) < hav(prev, pts[0])) pts = pts.reverse();
+      est += hav(prev, pts[0]) * 1.3 + e.len * 1.05; credit += e.credit;
+      way.push(...pts); prev = pts[pts.length - 1];
+    }
+    est += hav(prev, o) * 1.3;
+    const back = reversals([o, ...way, o]);
+    if (back && !required.length) continue; // would run out and straight back the same way
+    if (Math.abs(est - target) / target > (required.length ? 0.16 : 0.13)) { if (required.length && pick.length === required.length) fallback = fallback || { way, credit: 0, names: [...new Set(pick.map(e => e.name))] }; continue; }
+    const key = pick.map(e => e.name + e.pts.length).sort().join('|');
+    if (seen.has(key)) continue; seen.add(key);
+    plans.push({ way, credit: credit / target + Math.random() * 0.15 - back * 0.5, names: [...new Set(pick.map(e => e.name))] });
+  }
+  if (!plans.length && fallback) return [fallback];
+  return plans.sort((a, b) => b.credit - a.credit).slice(0, want);
+}
+function viaOptions() { // nearest canal/river stretches and parks to offer as "add a stretch"
+  const o = [state.start[1], state.start[0]], out = [];
+  CORRIDORS.forEach(c => {
+    let best = 0; c.pts.forEach((q, i) => { if (hav(o, [q[1], q[0]]) < hav(o, [c.pts[best][1], c.pts[best][0]])) best = i; });
+    const a = Math.max(0, best - 1), b = Math.min(c.pts.length, a + 3), pts = c.pts.slice(a, b);
+    let len = 0; for (let k = 1; k < pts.length; k++) len += hav([pts[k - 1][1], pts[k - 1][0]], [pts[k][1], pts[k][0]]);
+    out.push({ name: c.name, pts, len, credit: len, away: hav(o, [c.pts[best][1], c.pts[best][0]]), kind: 'stretch' });
+  });
+  PARKS.forEach(p => out.push({ name: p[0], pts: [[p[1], p[2]]], len: 0, credit: Math.min(p[3] * 2, 1600), away: hav(o, [p[2], p[1]]), kind: 'park' }));
+  const max = Math.max(3000, state.dist * 1000 * 0.4);
+  return out.filter(x => x.away < max && !state.vias.some(v => v.name === x.name))
+    .sort((a, b) => (a.kind === 'stretch' ? a.away * 0.6 : a.away) - (b.kind === 'stretch' ? b.away * 0.6 : b.away)).slice(0, 6);
+}
+async function anchorCandidate(plan) {
+  const o = [state.start[1], state.start[0]], pts = [o, ...plan.way, o];
+  const body = baseBody(pts); body.radiuses = pts.map(() => 350);
+  const r = toRoute((await ors('/v2/directions/foot-walking/geojson', body)).features[0], false);
+  r.via = plan.names; return tidy(r);
+}
+// Known good laps (traced from real runs) – used as the lap shape when available
+const KNOWN_LAPS = { 'Victoria Park': [[-0.04178, 51.53722], [-0.04266, 51.53686], [-0.04335, 51.53645], [-0.04381, 51.53626], [-0.04463, 51.53563], [-0.04638, 51.53524], [-0.04728, 51.53502], [-0.04777, 51.53518], [-0.04947, 51.53588], [-0.05014, 51.536], [-0.05062, 51.53599], [-0.05107, 51.53587], [-0.05135, 51.53569], [-0.05156, 51.53529], [-0.05143, 51.53495], [-0.0512, 51.5348], [-0.05039, 51.5345], [-0.04511, 51.5327], [-0.0444, 51.53265], [-0.04385, 51.53275], [-0.0432, 51.53296], [-0.0423, 51.53333], [-0.04222, 51.53346], [-0.04236, 51.53388], [-0.0421, 51.53402], [-0.04179, 51.53407], [-0.04153, 51.53406], [-0.04101, 51.53388], [-0.04082, 51.53388], [-0.03852, 51.53453], [-0.03623, 51.53539], [-0.03447, 51.53641], [-0.033, 51.53694], [-0.03148, 51.53765], [-0.03079, 51.53807], [-0.02976, 51.53895], [-0.02927, 51.53974], [-0.02894, 51.54049], [-0.02906, 51.54098], [-0.02939, 51.54148], [-0.03017, 51.54242], [-0.03054, 51.54277], [-0.03113, 51.54317], [-0.03203, 51.54367], [-0.03261, 51.54395], [-0.03283, 51.54401], [-0.03299, 51.54399], [-0.0353, 51.54255], [-0.03742, 51.54114], [-0.04123, 51.53757], [-0.04152, 51.53737], [-0.04368, 51.5363]] };
+function anchorParks(S, radius, long) {
+  const o = [S[1], S[0]];
+  return PARKS.filter(p => p[3] >= (long ? 350 : 180) && hav(o, [p[2], p[1]]) < radius).map(p => ({
+    name: p[0], c: [p[2], p[1]], r: p[3], size: p[3] * 2, away: hav(o, [p[2], p[1]])
+  })).sort((a, b) => long ? (KNOWN_LAPS[b.name] ? 1 : 0) - (KNOWN_LAPS[a.name] ? 1 : 0) || b.size - a.size : (a.away - Math.min(a.size, 2000) * 0.5) - (b.away - Math.min(b.size, 2000) * 0.5));
+}
+const ringLen = R => { let L = 0; for (let i = 1; i < R.length; i++) L += hav(R[i - 1], R[i]); return L; };
+function resample(R, n) { // n points evenly spaced along a ring of [lng,lat]
+  const L = ringLen(R), out = []; let acc = 0, i = 1;
+  for (let k = 0; k < n; k++) {
+    const t = k * L / n;
+    while (i < R.length - 1 && acc + hav(R[i - 1], R[i]) < t) { acc += hav(R[i - 1], R[i]); i++; }
+    const seg = hav(R[i - 1], R[i]) || 1, f = Math.min(1, (t - acc) / seg);
+    out.push([R[i - 1][0] + (R[i][0] - R[i - 1][0]) * f, R[i - 1][1] + (R[i][1] - R[i - 1][1]) * f]);
+  }
+  return out;
+}
+async function parkOutline(p) { // real park boundary from OpenStreetMap (Nominatim), cached per browser
+  const k = 'outline_' + p.name, cached = store.get(k, null);
+  if (cached) return cached;
+  try {
+    const d = await getJSON(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=3&polygon_geojson=1&polygon_threshold=0.00002&countrycodes=gb&q=${encodeURIComponent(p.name + ', London')}`);
+    for (const x of d) {
+      const g = x.geojson; if (!g || !/Polygon/.test(g.type)) continue;
+      const rings = g.type === 'Polygon' ? [g.coordinates[0]] : g.coordinates.map(pl => pl[0]);
+      const R = rings.sort((r1, r2) => ringLen(r2) - ringLen(r1))[0];
+      if (hav(R[0], p.c) < p.r * 4 + 500) { store.set(k, R); return R; }
+    }
+  } catch (e) {}
+  return null;
+}
+function lapPlan(p, outline) { // waypoints just inside the boundary, in order round the park
+  if (KNOWN_LAPS[p.name]) { const K = KNOWN_LAPS[p.name]; return { wps: K.filter((_, i) => i % 4 === 0), radius: 60 }; }
+  if (outline && outline.length > 4) {
+    const c = [outline.reduce((a, q) => a + q[0], 0) / outline.length, outline.reduce((a, q) => a + q[1], 0) / outline.length];
+    const n = Math.max(8, Math.min(16, Math.round(ringLen(outline) / 250)));
+    return { wps: resample(outline, n).map(q => [c[0] + (q[0] - c[0]) * 0.93, c[1] + (q[1] - c[1]) * 0.93]), radius: 120 };
+  }
+  const wps = []; for (let k = 0; k < 10; k++) wps.push(destPoint(p.c[1], p.c[0], k * 36, p.r * 0.75));
+  return { wps, radius: 200 };
+}
+function tidy(r) { // strip in-and-back spurs from a finished route and keep its numbers in step
+  const before = ringLen(r.coords); if (before < 50) return r;
+  const c = removeSpurs(r.coords.slice()), after = ringLen(c);
+  if (after < before * 0.995) {
+    const k = after / before;
+    Object.assign(r, { coords: c, distance: r.distance * k, ascent: r.ascent * k, descent: r.descent * k, turns: Math.round(r.turns * k), trimmed: before - after });
+    r.overlap = overlapShare(c);
+  }
+  return r;
+}
+function reversals(chain) { // sharp U-turns in a chain of [lng,lat] points, ignoring legs under 200 m
+  const pts = [chain[0]]; for (const q of chain.slice(1)) if (hav(pts[pts.length - 1], q) > 200) pts.push(q);
+  const brg = (a, b) => Math.atan2((b[0] - a[0]) * Math.cos(rad(a[1])), b[1] - a[1]);
+  let n = 0;
+  for (let i = 2; i < pts.length; i++) { let d = Math.abs(brg(pts[i - 1], pts[i]) - brg(pts[i - 2], pts[i - 1])); if (d > Math.PI) d = 2 * Math.PI - d; if (d > 2.5) n++; }
+  return n;
+}
+function removeSpurs(c) { // cut "in and back out" detours so the lap is one continuous loop
+  const total = ringLen(c), maxSpur = Math.min(900, total * 0.35);
+  let changed = true, guard = 0;
+  while (changed && guard++ < 60) {
+    changed = false;
+    outer: for (let i = 0; i < c.length - 2; i++) {
+      let len = 0;
+      for (let j = i + 1; j < c.length; j++) {
+        len += hav(c[j - 1], c[j]);
+        if (len > maxSpur) break;
+        if (j > i + 1 && len > 15 && hav(c[i], c[j]) < 10) { c.splice(i + 1, j - i); changed = true; break outer; }
+      }
+    }
+  }
+  return c;
+}
+function greenWaypoints(from, to) { // parks and path points roughly on the way, in order
+  const dx = to[0] - from[0], dy = to[1] - from[1], L2 = dx * dx + dy * dy || 1e-12, pts = [];
+  const consider = q => {
+    const t = ((q[0] - from[0]) * dx + (q[1] - from[1]) * dy) / L2;
+    if (t < 0.08 || t > 0.92) return;
+    if (segDist(q, from, to) < Math.max(300, hav(from, to) * 0.06)) pts.push({ q, t });
+  };
+  PARKS.forEach(p => consider([p[2], p[1]]));
+  CORRIDORS.forEach(c => c.pts.forEach(q => consider([q[1], q[0]])));
+  pts.sort((a, b) => a.t - b.t);
+  let out = []; for (const x of pts) if (!out.length || hav(out[out.length - 1], x.q) > 600) out.push(x.q);
+  out = out.slice(0, 4);
+  // keep it natural: drop the furthest-off points until the detour is under 12%
+  const est = o => { let p = from, L = 0; for (const q of o) { L += hav(p, q); p = q; } return L + hav(p, to); }, direct = hav(from, to) || 1;
+  while (out.length && est(out) / direct > 1.12) { let k = 0; out.forEach((q, i) => { if (segDist(q, from, to) > segDist(out[k], from, to)) k = i; }); out.splice(k, 1); }
+  return out;
+}
+
+function cumDist(coords) { const out = [0]; for (let i = 1; i < coords.length; i++) out.push(out[i - 1] + hav(coords[i - 1], coords[i])); return out; }
+
+// ---------- formatting ----------
+const fmtKm = m => (m / 1000).toFixed(m < 10000 ? 2 : 1);
+function parsePace(s) { const m = /^(\d{1,2}):(\d{2})$/.exec((s || '').trim()); return m ? (+m[1]) * 60 + (+m[2]) : 345; }
+function fmtTime(sec) { sec = Math.round(sec); const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60); return h ? `${h}h ${String(m).padStart(2, '0')}m` : `${m} min`; }
+const pct = x => x == null || isNaN(x) ? '–' : Math.round(x * 100) + '%';
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+// ---------- ORS ----------
+const cleanKey = s => String(s || '').replace(/["'\s]/g, '');
+function key() { return cleanKey(store.get('key', '')); }
+async function ors(path, body) {
+  let res;
+  try {
+    res = await fetch(ORS + path, {
+      method: 'POST',
+      headers: { 'Authorization': key(), 'Content-Type': 'application/json', 'Accept': 'application/geo+json, application/json' },
+      body: JSON.stringify(body)
+    });
+  } catch (e) {
+    throw new Error('Could not reach OpenRouteService. Usually this means the key was not accepted (check for a missing character, or that it has activated) or the page is not open in a normal browser.');
+  }
+  let data = null; try { data = await res.json(); } catch (e) {}
+  if (!res.ok) {
+    const msg = data && data.error ? (data.error.message || data.error) : res.status;
+    const err = new Error(res.status === 403 || res.status === 401 ? 'API key rejected. Check it in Settings.' : res.status === 429 ? 'Hit the API rate limit. Wait a minute and try again.' : 'Routing error: ' + msg);
+    err.status = res.status; throw err;
+  }
+  return data;
+}
+function octagon(c, r) { const ring = []; for (let k = 0; k <= 8; k++) { const q = destPoint(c[1], c[0], k * 45, r); ring.push([+q[0].toFixed(6), +q[1].toFixed(6)]); } return ring; }
+function baseBody(coords, extra) {
+  const options = { avoid_features: ['ferries', 'fords', 'steps'] };
+  const polys = state.avoid.flatMap(a => a.polys);
+  if (polys.length) options.avoid_polygons = { type: 'MultiPolygon', coordinates: polys.map(ring => [ring]) };
+  return Object.assign({
+    coordinates: coords, elevation: true, instructions: true, instructions_format: 'text',
+    extra_info: ['waytype', 'surface'], options
+  }, extra || {});
+}
+// Normalise one GeoJSON feature to our route object
+function toRoute(f, outback) {
+  const p = f.properties;
+  let coords = f.geometry.coordinates;
+  let distance = p.summary.distance, ascent = p.ascent || 0, descent = p.descent || 0;
+  const steps = (p.segments || []).flatMap(s => s.steps || []);
+  let turns = steps.filter(s => [0, 1, 2, 3, 7, 9].includes(s.type)).length;
+  if (outback) {
+    coords = coords.concat(coords.slice(0, -1).reverse());
+    distance *= 2; ascent = ascent + descent; descent = ascent; turns *= 2;
+  }
+  const sum = (name, vals) => {
+    const s = (p.extras && p.extras[name] && p.extras[name].summary) || [];
+    return s.filter(x => vals.includes(x.value)).reduce((a, x) => a + (x.amount || 0), 0) / 100;
+  };
+  const roads = [];
+  for (const st of steps) {
+    const nm = (st.name || '').trim();
+    if (!nm || nm === '-' || !st.way_points || st.distance < 40) continue;
+    roads.push({ name: nm, dist: st.distance * (outback ? 2 : 1), pts: f.geometry.coordinates.slice(st.way_points[0], st.way_points[1] + 1).map(c => [c[0], c[1]]) });
+  }
+  return {
+    coords, distance, ascent, descent, turns, roads,
+    main: sum('waytype', [1]),                  // state / main roads
+    off: sum('waytype', [4, 6, 7]),             // paths, cycleways, footways (parks, towpaths)
+    rough: sum('surface', [10, 11, 12, 15, 16, 17]), // gravel, dirt, ground, sand, woodchips, grass
+    overlap: outback ? 0 : overlapShare(coords)
+  };
+}
+async function requestRoute(shape, len, i, seed, bearing0) {
+  const s = state.start; // [lat,lng]
+  const origin = [s[1], s[0]];
+  if (shape === 'loop') {
+    const body = baseBody([origin]);
+    body.options.round_trip = { length: Math.round(len), points: [3, 4, 5][i % 3] + (len > 20000 ? 1 : 0), seed: seed + i * 7 };
+    return tidy(toRoute((await ors('/v2/directions/foot-walking/geojson', body)).features[0], false));
+  }
+  const bearing = (bearing0 + i * 360 / CANDIDATES) % 360;
+  const reach = shape === 'outback' ? len / 2 / 1.3 : len / 1.3;
+  const dest = destPoint(s[0], s[1], bearing, reach);
+  const data = await ors('/v2/directions/foot-walking/geojson', baseBody([origin, dest]));
+  const r = toRoute(data.features[0], shape === 'outback');
+  return shape === 'outback' ? r : tidy(r);
+}
+async function candidate(i, target, seed, bearing0) {
+  let len = target, r = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    r = await requestRoute(state.shape, len, i, seed, bearing0);
+    const err = (r.distance - target) / target;
+    if (Math.abs(err) < 0.06) break;
+    len = len * target / r.distance;
+  }
+  return r;
+}
+async function fixedFinish() {
+  const s = state.start, f = state.finish;
+  const body = baseBody([[s[1], s[0]], [f[1], f[0]]]);
+  body.alternative_routes = { target_count: 3, share_factor: 0.6, weight_factor: 1.6 };
+  const data = await ors('/v2/directions/foot-walking/geojson', body);
+  return data.features.map(f => tidy(toRoute(f, false)));
+}
+
+// ---------- park loops ----------
+async function overpass(q) {
+  const hosts = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
+  let why = '';
+  for (const h of hosts) {
+    const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 10000);
+    try {
+      const r = await fetch(h, { method: 'POST', body: 'data=' + encodeURIComponent(q), headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, signal: ctl.signal });
+      if (r.ok) { clearTimeout(t); return await r.json(); }
+      why = r.status === 429 ? 'busy' : 'error ' + r.status;
+    } catch (e) { why = e.name === 'AbortError' ? 'timed out' : 'unreachable'; }
+    clearTimeout(t);
+    setStatus('Park finder ' + why + ', trying a backup server…');
+  }
+  throw new Error(`Park finder (OpenStreetMap) is ${why} right now. Wait a minute and try again, or use a Loop.`);
+}
+// Park outlines: Nominatim first (same service as place search), Overpass as backup
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function parksFromNominatim(lat, lng, radius) {
+  const dLat = radius / 111320, dLng = radius / (111320 * Math.cos(rad(lat)));
+  const box = [lng - dLng, lat + dLat, lng + dLng, lat - dLat].map(v => v.toFixed(5)).join(',');
+  const out = [];
+  for (const term of ['park', 'common']) {
+    const u = `https://nominatim.openstreetmap.org/search?format=jsonv2&q=${term}&viewbox=${box}&bounded=1&limit=40&polygon_geojson=1&polygon_threshold=0.00005&countrycodes=gb`;
+    const d = await getJSON(u);
+    for (const x of d) {
+      const g = x.geojson; if (!g || !/Polygon/.test(g.type)) continue;
+      if (x.category !== 'leisure' && !/park|common/i.test(x.name || '')) continue;
+      const rings = g.type === 'Polygon' ? [g.coordinates[0]] : g.coordinates.map(pl => pl[0]);
+      const span = r => Math.hypot(Math.max(...r.map(q => q[0])) - Math.min(...r.map(q => q[0])), Math.max(...r.map(q => q[1])) - Math.min(...r.map(q => q[1])));
+      const P = rings.sort((r1, r2) => span(r2) - span(r1))[0];
+      out.push({ name: x.name || 'Park', P });
+    }
+    await sleep(1100); // Nominatim allows one request per second
+  }
+  return out;
+}
+async function parksFromOverpass(lat, lng, radius) {
+  const q = `[out:json][timeout:15];(way["leisure"~"^(park|common)$"]["name"](around:${Math.round(radius)},${lat},${lng});relation["leisure"~"^(park|common)$"]["name"](around:${Math.round(radius)},${lat},${lng}););out geom;`;
+  const data = await overpass(q), out = [];
+  for (const el of data.elements || []) {
+    let pts = [];
+    if (el.type === 'way' && el.geometry) pts = el.geometry;
+    else if (el.members) el.members.filter(m => m.role === 'outer' && m.geometry).forEach(m => pts = pts.concat(m.geometry));
+    out.push({ name: (el.tags && el.tags.name) || 'Park', P: pts.map(p => [p.lon, p.lat]) });
+  }
+  return out;
+}
+async function findParks(lat, lng, radius) {
+  let raw = [];
+  try { raw = await parksFromNominatim(lat, lng, radius); } catch (e) { raw = []; }
+  if (!raw.length) { setStatus('Trying a backup park finder…'); raw = await parksFromOverpass(lat, lng, radius); }
+  const parks = [];
+  for (const { name, P } of raw) {
+    if (!P || P.length < 4) continue;
+    const c = [P.reduce((a, p) => a + p[0], 0) / P.length, P.reduce((a, p) => a + p[1], 0) / P.length];
+    const lats = P.map(p => p[1]), lngs = P.map(p => p[0]);
+    const w = hav([Math.min(...lngs), c[1]], [Math.max(...lngs), c[1]]), h = hav([c[0], Math.min(...lats)], [c[0], Math.max(...lats)]);
+    if (Math.hypot(w, h) < 450) continue; // too small for a useful lap
+    // 8 waypoints: furthest outline point in each 45° sector, pulled 15% towards the middle
+    const bins = Array(8).fill(null);
+    for (const p of P) {
+      const ang = (Math.atan2(p[1] - c[1], (p[0] - c[0]) * Math.cos(rad(c[1]))) + 2 * Math.PI) % (2 * Math.PI);
+      const b = Math.floor(ang / (Math.PI / 4)) % 8, d = hav(c, p);
+      if (!bins[b] || d > bins[b].d) bins[b] = { p, d };
+    }
+    const wps = bins.filter(Boolean).map(({ p }) => [c[0] + (p[0] - c[0]) * 0.85, c[1] + (p[1] - c[1]) * 0.85]);
+    if (wps.length < 4 || parks.some(x => x.name === name)) continue;
+    parks.push({ name, wps, size: Math.hypot(w, h), away: hav([lng, lat], c) });
+  }
+  if (!parks.length && !raw.length) throw new Error('Could not find any parks nearby. Try again in a minute, or use a Loop.');
+  // nearest first, but favour parks big enough for a proper lap
+  return parks.sort((a, b) => (a.away - Math.min(a.size, 2000) * 0.5) - (b.away - Math.min(b.size, 2000) * 0.5));
+}
+function scenicWay(o, d, want, exclude, maxK) { // chain of parks and canal/river stretches from o to d totalling about `want` metres
+  const els = anchorElements([o[1], o[0]], Math.max(want * 0.8, hav(o, d) + 2000)).filter(e => e.name !== exclude);
+  if (!els.length) return null;
+  const dx = d[0] - o[0], dy = d[1] - o[1], L2 = dx * dx + dy * dy || 1e-12, tOf = q => ((q[0] - o[0]) * dx + (q[1] - o[1]) * dy) / L2;
+  const conv = e => e.pts.map(q => [q[1], q[0]]);
+  let best = null;
+  for (let t = 0; t < 800; t++) {
+    const k = 1 + Math.floor(Math.random() * (maxK || 3)), pick = [];
+    for (let n = 0; n < k * 3 && pick.length < k; n++) { const e = els[Math.floor(Math.random() * els.length)]; if (!pick.some(x => x.name === e.name)) pick.push(e); }
+    pick.sort((a, b) => tOf(conv(a)[0]) - tOf(conv(b)[0]));
+    let prev = o, est = 0, credit = 0; const way = [];
+    for (const e of pick) {
+      let pts = conv(e); if (pts.length > 1 && hav(prev, pts[pts.length - 1]) < hav(prev, pts[0])) pts = pts.reverse();
+      est += hav(prev, pts[0]) * 1.3 + e.len * 1.05; credit += e.credit; way.push(...pts); prev = pts[pts.length - 1];
+    }
+    est += hav(prev, d) * 1.3;
+    const err = Math.abs(est - want) / want; if (err > 0.15) continue;
+    const sc = credit / want - err * 2;
+    if (!best || sc > best.sc) best = { way, sc, names: [...new Set(pick.map(e => e.name))] };
+  }
+  return best;
+}
+async function greenLeg(a, b, scenicWant, exclude, maxK) { // walking route a->b ([lng,lat]) through green places on the way
+  const path = '/v2/directions/foot-walking/geojson';
+  let pts = null, names = null;
+  if (scenicWant) { const sw = scenicWay(a, b, scenicWant, exclude, maxK); if (sw) { pts = [a, ...sw.way, b]; names = sw.names; } }
+  if (!pts) pts = [a, ...greenWaypoints(a, b), b];
+  const body = baseBody(pts); body.radiuses = pts.map(() => 350);
+  let r;
+  try { r = toRoute((await ors(path, body)).features[0], false); }
+  catch (e) { r = toRoute((await ors(path, baseBody([a, b]))).features[0], false); names = null; }
+  r.coords = removeSpurs(r.coords); r.via = names;
+  return r;
+}
+const reverseLeg = r => ({ ...r, coords: r.coords.slice().reverse(), ascent: r.descent, descent: r.ascent });
+async function parkCandidate(p, target, finishAtPark, outline, scenic) {
+  const path = '/v2/directions/foot-walking/geojson', plan = lapPlan(p, outline);
+  let wps = plan.wps.slice(), lapF = null;
+  for (let tries = 0; tries < 3 && !lapF; tries++) {
+    const pts = [...wps, wps[0]], body = baseBody(pts);
+    body.radiuses = pts.map(() => plan.radius);
+    try { lapF = (await ors(path, body)).features[0]; }
+    catch (e) {
+      const m = /coordinate (\d+)/.exec(e.message || '');
+      if (!m || wps.length <= 5) throw new Error(`${p.name}: could not map a lap (${e.message.replace(/^Routing error: /, '')})`);
+      wps.splice(+m[1] % wps.length, 1);
+    }
+  }
+  if (!lapF) throw new Error(`${p.name}: could not map a lap`);
+  const lap = toRoute(lapF, false), raw = ringLen(lap.coords);
+  let lc = removeSpurs(lap.coords.slice());
+  // start the lap at the point nearest your start, so you join it directly
+  const origin = [state.start[1], state.start[0]];
+  let k = 0; lc.forEach((q, i) => { if (hav(q, origin) < hav(lc[k], origin)) k = i; });
+  lc = lc.slice(k).concat(lc.slice(1, k + 1));
+  const ratio = ringLen(lc) / (raw || 1);
+  Object.assign(lap, { coords: lc, distance: lap.distance * ratio, ascent: lap.ascent * ratio, descent: lap.descent * ratio, turns: Math.round(lap.turns * ratio) });
+  const ls = lc[0], empty = { coords: [ls], distance: 0, ascent: 0, descent: 0, main: 0, off: 0, rough: 0, turns: 0, roads: [] };
+  const lsP = [ls[0], ls[1]], far = hav(origin, ls) > 60;
+  // scenic: about 40% of the run spent getting there via canals, rivers and parks (long runs only)
+  const want = scenic && target >= 15000 ? target * 0.4 : 0;
+  const ap = far ? await greenLeg(origin, lsP, want > hav(origin, ls) * 1.5 ? want : 0, p.name) : empty;
+  let back = empty;
+  if (!finishAtPark && far) back = ap.via ? await greenLeg(lsP, origin, 0, p.name) : reverseLeg(ap); // scenic way there, direct way back
+  const laps = Math.max(1, Math.round((target - ap.distance - back.distance) / lap.distance));
+  let coords = ap.coords.slice();
+  for (let n = 0; n < laps; n++) coords = coords.concat(lap.coords.slice(1));
+  if (!finishAtPark) coords = coords.concat(back.coords.slice(1));
+  const distance = ap.distance + back.distance + laps * lap.distance;
+  const mix = key => (ap.distance * ap[key] + back.distance * back[key] + laps * lap.distance * lap[key]) / distance;
+  return {
+    coords, distance, ascent: ap.ascent + back.ascent + laps * lap.ascent, descent: ap.descent + back.descent + laps * lap.descent,
+    turns: ap.turns + back.turns + laps * lap.turns, main: mix('main'), off: mix('off'), rough: mix('rough'), overlap: 0, via: ap.via,
+    roads: [...(ap.roads || []), ...(back.roads || []), ...(lap.roads || []).map(x => ({ ...x, dist: x.dist * laps }))],
+    park: { name: p.name, lap: lap.distance, laps, approach: ap.distance, back: back.distance, finish: finishAtPark, scenic: !!ap.via, traced: !!KNOWN_LAPS[p.name] || !!outline }
+  };
+}
+
+// ---------- meet a friend ----------
+function meetEnds() { // [lng,lat] of you, friend and the shared finish
+  const A = [state.start[1], state.start[0]], B = [state.friend[1], state.friend[0]];
+  const F = state.meetEnd === 'friend' ? B : state.meetEnd === 'custom' && state.meetFinish ? [state.meetFinish[1], state.meetFinish[0]] : A;
+  return { A, B, F };
+}
+function greenSpots() { // parks plus points along canal and river paths
+  const c = [];
+  PARKS.forEach(p => c.push({ name: p[0], pt: [p[2], p[1]], green: 1 }));
+  CORRIDORS.forEach(k => k.pts.forEach(q => c.push({ name: k.name, pt: [q[1], q[0]], green: 1 })));
+  return c;
+}
+function parksBetween(n) { // green spots roughly between both starts, fairest first
+  const { A, B } = meetEnds(), gap = hav(A, B);
+  const dx = B[0] - A[0], dy = B[1] - A[1], L2 = dx * dx + dy * dy || 1e-12;
+  const out = [];
+  for (const c of greenSpots()) {
+    const t = ((c.pt[0] - A[0]) * dx + (c.pt[1] - A[1]) * dy) / L2;
+    if (t < 0.12 || t > 0.88 || segDist(c.pt, A, B) > Math.max(1500, gap * 0.35)) continue;
+    const bal = Math.abs(hav(A, c.pt) - hav(B, c.pt)), o = out.find(x => x.name === c.name);
+    if (!o) out.push({ ...c, bal }); else if (bal < o.bal) Object.assign(o, c, { bal });
+  }
+  return out.sort((a, b) => a.bal - b.bal).slice(0, n);
+}
+function meetSpots(n) { // equal-distance spots, sized to the target, green preferred
+  const { A, B, F } = meetEnds(), T = state.dist * 1000, cands = greenSpots();
+  const mid = [(A[0] + B[0]) / 2, (A[1] + B[1]) / 2], gap = hav(A, B);
+  const perp = [-(B[1] - A[1]) / Math.cos(rad(mid[1])), (B[0] - A[0]) * Math.cos(rad(mid[1]))], pl = Math.hypot(...perp) || 1;
+  for (let k = -12; k <= 12; k++) { const off = k * 400 / 111320 / pl; cands.push({ name: 'Halfway point', pt: [mid[0] + perp[0] * off, mid[1] + perp[1] * off], green: 0 }); }
+  const scored = cands.map(c => {
+    const da = hav(A, c.pt) * 1.3, db = hav(B, c.pt) * 1.3, df = hav(c.pt, F) * 1.3, you = da + df, fr = db + df;
+    return { ...c, score: Math.abs(da - db) / T * 2 + Math.max(0, you - T, fr - T) / T + Math.abs(Math.max(da, db) - T * 0.42) / T * 0.6 - c.green * 0.25 };
+  }).sort((a, b) => a.score - b.score);
+  const out = []; for (const c of scored) if (!out.some(o => (o.name === c.name && c.name !== 'Halfway point') || hav(o.pt, c.pt) < 700)) { out.push(c); if (out.length >= n) break; }
+  return { spots: out, gap };
+}
+async function meetCandidate(spot) {
+  const { A, B, F } = meetEnds(), T = state.dist * 1000;
+  let [la, lb, lt] = await Promise.all([greenLeg(A, spot.pt, 0), greenLeg(B, spot.pt, 0), greenLeg(spot.pt, F, 0)]);
+  // even it out: whoever is closer takes a longer, green way to the meeting point
+  if (Math.abs(la.distance - lb.distance) > 300) {
+    const shortA = la.distance < lb.distance, want = Math.max(la.distance, lb.distance);
+    try {
+      const alt = await greenLeg(shortA ? A : B, spot.pt, want, spot.name, 1), cur = shortA ? la : lb; // one simple detour, not a chain
+      if (Math.abs(alt.distance - want) < Math.abs(cur.distance - want)) { if (shortA) la = alt; else lb = alt; }
+    } catch (e) {}
+  }
+  // then stretch the shared part through green places so each of you reaches the distance
+  const need = T - Math.max(la.distance, lb.distance);
+  if (need > lt.distance * 1.15) { try { const lt2 = await greenLeg(spot.pt, F, need, spot.name, 1); if (Math.abs(lt2.distance - need) < Math.abs(lt.distance - need)) lt = lt2; } catch (e) {} }
+  const you = la.distance + lt.distance, fr = lb.distance + lt.distance, distance = you;
+  const mix = key => (la.distance * la[key] + lt.distance * lt[key]) / (distance || 1);
+  const finishName = state.meetEnd === 'friend' ? "friend's start" : state.meetEnd === 'custom' ? 'your chosen finish' : 'your start';
+  return {
+    coords: la.coords.concat(lt.coords.slice(1)), distance, ascent: la.ascent + lt.ascent, descent: la.descent + lt.descent,
+    turns: la.turns + lt.turns, main: mix('main'), off: mix('off'), rough: mix('rough'), overlap: 0,
+    roads: [...(la.roads || []), ...(lt.roads || [])], via: lt.via,
+    legs: { you: la.coords, friend: lb.coords, together: lt.coords },
+    meet: { name: spot.name, you, friend: fr, together: lt.distance, finish: state.meetEnd, finishName, mode: state.meetMode }
+  };
+}
+const MEET_MODES = { equal: 'Halfway, equal distance', park: 'A park between us', tap: 'Tap the map' };
+function renderMeet() {
+  $('#friendTxt').textContent = state.friend ? `Friend's start set (${state.friend[0].toFixed(3)}, ${state.friend[1].toFixed(3)})` : "No friend's start yet.";
+  renderSeg($('#meetModes'), MEET_MODES, state.meetMode, k => {
+    state.meetMode = k; store.set('meetMode', k); state.meetAt = null;
+    if (k === 'tap') { state.picking = 'meet'; setStatus('Tap the map where you want to meet.'); }
+    renderMeet(); drawMarkers();
+  });
+  const opts = {};
+  if (state.meetMode === 'park' && state.start && state.friend) { opts.any = 'Suggest for us'; parksBetween(6).forEach(x => { opts['p:' + x.name] = x.name; }); }
+  if (state.meetAt) opts['p:' + state.meetAt.name] = state.meetAt.name;
+  renderSeg($('#meetOpts'), opts, state.meetAt ? 'p:' + state.meetAt.name : 'any', k => {
+    if (k === 'any') state.meetAt = null;
+    else { const x = parksBetween(40).find(o => o.name === k.slice(2)); if (x) state.meetAt = { name: x.name, pt: x.pt }; }
+    renderMeet(); drawMarkers();
+  });
+  if (state.meetMode === 'park' && state.start && state.friend && Object.keys(opts).length <= 1) $('#meetOpts').innerHTML = '<p class="sub" style="margin:0">No parks or paths between you. Try Halfway or tap the map.</p>';
+  renderSeg($('#meetEnds'), { me: 'My start', friend: "Friend's start", custom: 'Somewhere else' }, state.meetEnd, k => {
+    state.meetEnd = k; store.set('meetEnd', k);
+    if (k === 'custom' && !state.meetFinish) { state.picking = 'mfinish'; drawMarkers(); setStatus('Tap the map, or enter a postcode, for where you finish.'); }
+    renderMeet();
+  });
+  $('#finishCustom').hidden = state.meetEnd !== 'custom';
+  const bits = [];
+  if (state.meetAt) bits.push(`Meeting at ${state.meetAt.name}.`);
+  else if (state.meetMode === 'equal') bits.push('Suggests spots where you both run the same distance, green ones first.');
+  else if (state.meetMode === 'park') bits.push('Pick a park, or let it suggest a few. Whoever is closer gets a longer, green way there.');
+  if (state.meetEnd === 'custom') bits.push(state.meetFinish ? `Finish set (${state.meetFinish[0].toFixed(3)}, ${state.meetFinish[1].toFixed(3)}).` : 'No finish set yet.');
+  $('#meetTxt').textContent = bits.join(' ');
+}
+function setFriend(p, label) { state.friend = p; store.set('friend', p); state.meetAt = null; renderMeet(); drawMarkers(); setStatus(`Friend's start: ${label}`); }
+function setMeetFinish(p, label) { state.meetFinish = p; store.set('meetFinish', p); state.meetEnd = 'custom'; store.set('meetEnd', 'custom'); renderMeet(); drawMarkers(); setStatus(`Finish: ${label}`); }
+
+// ---------- workouts ----------
+const WK_PACE = { mp: { name: 'Marathon', off: -45 }, thr: { name: 'Threshold', off: -70 }, k10: { name: '10K', off: -85 }, k5: { name: '5K', off: -100 } };
+const WK_PRESETS = {
+  mp: { name: 'Marathon pace 3×2 km', warm: 2, reps: 3, rep: 2, rec: 0.5, cool: 2, pace: 'mp' },
+  tempo: { name: 'Tempo 6 km', warm: 2, reps: 1, rep: 6, rec: 0, cool: 2, pace: 'thr' },
+  ints: { name: 'Intervals 6×1 km', warm: 2, reps: 6, rep: 1, rec: 0.4, cool: 2, pace: 'k10' },
+  lrmp: { name: 'Long run, MP finish', warm: 14, reps: 1, rep: 8, rec: 0, cool: 1, pace: 'mp' }
+};
+const wkOn = () => !!(state.workout && state.workout.on);
+const r1 = x => Math.round(x * 10) / 10;
+const wkTotal = w => r1(w.warm + w.reps * w.rep + Math.max(0, w.reps - 1) * w.rec + w.cool);
+const wkPaceSec = w => parsePace(store.get('pace', '5:45')) + WK_PACE[w.pace || 'mp'].off;
+const fmtPace = sec => `${Math.floor(sec / 60)}:${String(Math.round(sec % 60)).padStart(2, '0')}/km`;
+function wkSections(w) { // the session as distance bands along the route, in metres
+  const out = []; let x = 0;
+  const push = (len, kind, label) => { if (len > 0) out.push({ from: x, to: x + len * 1000, kind, label }); x += len * 1000; };
+  push(w.warm, 'easy', 'Warm-up');
+  for (let i = 0; i < w.reps; i++) { push(w.rep, 'effort', w.reps > 1 ? `Rep ${i + 1}` : 'Effort'); if (i < w.reps - 1) push(w.rec, 'easy', 'Recovery'); }
+  push(w.cool, 'easy', 'Cool-down');
+  return out;
+}
+function wkText(w) {
+  const bits = [];
+  if (w.warm) bits.push(`${w.warm} km warm-up`);
+  bits.push(`<b>${w.reps > 1 ? w.reps + ' × ' : ''}${w.rep} km at ${fmtPace(wkPaceSec(w))}</b> (${WK_PACE[w.pace].name})`);
+  if (w.reps > 1 && w.rec) bits.push(`${w.rec} km jogs`);
+  if (w.cool) bits.push(`${w.cool} km cool-down`);
+  return bits.join(' · ');
+}
+function fitWorkout() { // when the distance changes, warm-up and cool-down absorb the difference
+  const w = state.workout; if (!wkOn()) return;
+  let diff = state.dist - wkTotal(w);
+  w.warm = r1(Math.max(0.5, w.warm + diff / 2)); diff = state.dist - wkTotal(w);
+  w.cool = r1(Math.max(0.5, w.cool + diff));
+  store.set('workout', w); renderWorkout();
+}
+function setWorkout(w) { state.workout = w; store.set('workout', w); if (wkOn()) setDist(wkTotal(w)); renderWorkout(); }
+function renderWorkout() {
+  const w = state.workout;
+  renderSeg($('#wkOn'), { off: 'No workout', on: 'Add a workout' }, wkOn() ? 'on' : 'off', k => {
+    if (k === 'on') setWorkout({ ...(state.workout || WK_PRESETS.mp), on: true }); else setWorkout({ ...(state.workout || WK_PRESETS.mp), on: false });
+  });
+  $('#wkBox').hidden = !wkOn(); if (!wkOn()) return;
+  renderSeg($('#wkPresets'), Object.fromEntries(Object.entries(WK_PRESETS).map(([k, v]) => [k, v.name])), '', k => setWorkout({ ...WK_PRESETS[k], on: true }));
+  [['#wkWarm', 'warm'], ['#wkReps', 'reps'], ['#wkRep', 'rep'], ['#wkRec', 'rec'], ['#wkCool', 'cool']].forEach(([id, f]) => { if (document.activeElement !== $(id)) $(id).value = w[f]; });
+  renderSeg($('#wkPace'), Object.fromEntries(Object.entries(WK_PACE).map(([k, v]) => [k, `${v.name} ${fmtPace(parsePace(store.get('pace', '5:45')) + v.off)}`])), w.pace, k => setWorkout({ ...w, pace: k }));
+  const effort = w.reps * w.rep;
+  $('#wkSum').innerHTML = `Total <b>${wkTotal(w)} km</b> (sets your distance) · ${effort} km of effort. The hard parts go on the flattest stretches with the fewest turns.`;
+}
+function readWorkoutInputs() {
+  const n = (id, min, max, dp) => { let v = parseFloat($(id).value); if (isNaN(v)) v = min; v = Math.min(max, Math.max(min, v)); return dp ? r1(v) : Math.round(v); };
+  setWorkout({ ...state.workout, warm: n('#wkWarm', 0, 30, 1), reps: n('#wkReps', 1, 20, 0), rep: n('#wkRep', 0.2, 30, 1), rec: n('#wkRec', 0, 5, 1), cool: n('#wkCool', 0, 30, 1), on: true });
+}
+function sliceDist(coords, total, from, to) { // part of a route between two distances (metres)
+  const cd = cumDist(coords), scale = total / (cd[cd.length - 1] || 1), out = [];
+  for (let i = 0; i < coords.length; i++) { const d = cd[i] * scale; if (d >= from && d <= to) out.push(coords[i]); }
+  return out;
+}
+function effortStats(r, w) { // climb and sharp turns inside the hard parts of the session
+  const brg = (a, b) => Math.atan2((b[0] - a[0]) * Math.cos(rad(a[1])), b[1] - a[1]);
+  let climb = 0, turns = 0, len = 0;
+  for (const sct of wkSections(w).filter(x => x.kind === 'effort')) {
+    const seg = sliceDist(r.coords, r.distance, sct.from, sct.to); if (seg.length < 2) continue;
+    len += sct.to - sct.from;
+    for (let k = 1; k < seg.length; k++) if (seg[k][2] != null && seg[k - 1][2] != null && seg[k][2] > seg[k - 1][2]) climb += seg[k][2] - seg[k - 1][2];
+    const pts = [seg[0]]; let acc = 0;
+    for (let k = 1; k < seg.length; k++) { acc += hav(seg[k - 1], seg[k]); if (acc >= 40) { pts.push(seg[k]); acc = 0; } }
+    for (let k = 2; k < pts.length; k++) { let d = Math.abs(brg(pts[k - 1], pts[k]) - brg(pts[k - 2], pts[k - 1])); if (d > Math.PI) d = 2 * Math.PI - d; if (d > 1.0) turns++; }
+  }
+  const km = len / 1000 || 1;
+  return { climb, turns, climbKm: climb / km, turnsKm: turns / km };
+}
+function routeTime(r, easy) {
+  const t = TYPES[r.type] || TYPES.easy;
+  if (!r.workout || !r.workout.on) return r.distance / 1000 * (easy + t.pace);
+  const w = r.workout, eff = w.reps * w.rep, rest = Math.max(0, r.distance / 1000 - eff);
+  return rest * (easy + 20) + eff * wkPaceSec(w);
+}
+
+// ---------- scoring ----------
+function zigzags(coords) { // sharp turn-backs per km, sampled every ~60 m
+  if (!coords || coords.length < 3) return 0;
+  const pts = [coords[0]]; let acc = 0;
+  for (let i = 1; i < coords.length; i++) { acc += hav(coords[i - 1], coords[i]); if (acc >= 60) { pts.push(coords[i]); acc = 0; } }
+  const brg = (a, b) => Math.atan2((b[0] - a[0]) * Math.cos(rad(a[1])), b[1] - a[1]);
+  let n = 0;
+  for (let i = 2; i < pts.length; i++) { let d = Math.abs(brg(pts[i - 1], pts[i]) - brg(pts[i - 2], pts[i - 1])); if (d > Math.PI) d = 2 * Math.PI - d; if (d > 2.4) n++; }
+  const km = ringLen(coords) / 1000; return km ? n / km : 0;
+}
+function score(r, target) {
+  const t = TYPES[state.type], w = t.w, km = r.distance / 1000;
+  const climb = r.ascent / km, turnsKm = r.turns / km, distErr = Math.abs(r.distance - target) / target;
+  const fixed = state.shape === 'oneway' && state.finish;
+  r.penalty = w.climb * climb + w.main * r.main + w.off * r.off + w.overlap * r.overlap +
+    (fixed ? 0 : w.dist * distErr) + w.turns * turnsKm + w.rough * r.rough;
+  r.green = greenShare(r.coords);
+  if (r.park && r.park.laps > 5) r.penalty += (r.park.laps - 5) * 10; // too many laps gets dull
+  r.penalty += state.tweak.climb * climb - state.tweak.green * r.green;
+  if (state.bias) { // when adjusting, stay close to the route being adjusted
+    const mine = cells(r.coords); let n = 0; for (const k of mine) if (state.bias.cells.has(k)) n++;
+    r.penalty -= state.bias.w * (n / (mine.size || 1));
+  }
+  if (r.park && r.park.traced === false) r.penalty += 15;
+  if (r.meet) r.penalty += 300 * Math.abs(r.meet.you - r.meet.friend) / target + 150 * Math.abs(r.meet.friend - target) / target;
+  r.penalty -= GREEN_W[state.greenPref] * r.green;
+  r.zig = zigzags(r.coords);
+  r.penalty += 3 * turnsKm; // fewer turns reads as a more natural route for any run
+  if (wkOn()) { r.wk = effortStats(r, state.workout); r.penalty += 8 * r.wk.climbKm + 6 * r.wk.turnsKm; }
+  r.penalty += (12 + 10 * state.tweak.simple) * r.zig + state.tweak.simple * 3 * turnsKm;
+  r.climb = climb; r.distErr = distErr;
+  const why = [];
+  if (r.wk) why.push(`hard parts: ${Math.round(r.wk.climb)} m climb, ${r.wk.turnsKm.toFixed(1)} sharp turns per km`);
+  if (r.meet) { const d = Math.abs(r.meet.you - r.meet.friend); why.push(d < 300 ? 'even split' : `${fmtKm(d)} km difference between you`); }
+  const sim = similarTo(r); if (sim) why.push(`like your “${sim.name}” (${pct(sim.share)} shared)`);
+  if (r.via && r.via.length) why.push('via ' + r.via.join(', '));
+  if (r.green >= 0.2) why.push(`${pct(r.green)} in parks or by water`);
+  if (r.off >= 0.25 && r.green < 0.2) why.push(`${pct(r.off)} on footpaths`);
+  if (state.type === 'hills') why.push(`${Math.round(r.ascent)} m of climbing`);
+  else if (climb < 3) why.push('very flat'); else if (climb > 8) why.push('hilly for London');
+  if (r.main < 0.1) why.push('few main roads'); else if (r.main > 0.3) why.push(`${pct(r.main)} on main roads`);
+  if (state.type === 'tempo' || turnsKm > 4.5) why.push(`${turnsKm.toFixed(1)} turns per km`);
+  if (r.overlap > 0.15) why.push(`${pct(r.overlap)} repeated ground`);
+  if (r.zig * km >= 3 && !r.park) why.push(`${Math.round(r.zig * km)} sharp turn-backs`);
+  if (r.rough > 0.1) why.push(`${pct(r.rough)} unpaved`);
+  if (!fixed && distErr > 0.06) why.push(`${fmtKm(Math.abs(r.distance - target))} km ${r.distance > target ? 'over' : 'under'}`);
+  r.why = why;
+  return r;
+}
+
+// ---------- map ----------
+let map = null, startMk = null, finishMk = null, friendMk = null, lines = [], avoidLayers = [];
+function initMap() {
+  if (!window.L) { setStatus('Map library failed to load. Check your connection.', true); return; }
+  map = L.map('map', { zoomControl: true }).setView(state.start || LONDON, state.start ? 14 : 11);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap contributors' }).addTo(map);
+  map.on('click', e => {
+    const p = [e.latlng.lat, e.latlng.lng];
+    if (state.picking === 'finish') { state.finish = p; state.picking = 'start'; drawMarkers(); renderFinish(); }
+    else if (state.picking === 'friend') { state.picking = 'start'; setFriend(p, 'map point'); }
+    else if (state.picking === 'meet') { state.picking = 'start'; state.meetAt = { name: 'Your chosen spot', pt: [p[1], p[0]] }; renderMeet(); drawMarkers(); setStatus('Meeting point set. Press Find routes.'); }
+    else if (state.picking === 'mfinish') { state.picking = 'start'; setMeetFinish(p, 'map point'); }
+    else if (state.picking === 'via') { state.picking = 'start'; addVia({ name: 'Your point ' + (state.vias.filter(v => v.kind === 'point').length + 1), pts: [p], len: 0, credit: 0, kind: 'point' }); }
+    else if (state.picking === 'avoid') { state.picking = 'start'; addAvoid({ label: 'Spot you tapped', show: [p], polys: [octagon([p[1], p[0]], 70)] }, 'Avoiding the spot you tapped'); }
+    else setStart(p, 'Map point');
+  });
+  drawMarkers();
+}
+function drawMarkers() {
+  if (!map) return;
+  if (startMk) startMk.remove(); if (finishMk) finishMk.remove();
+  if (state.start) startMk = L.circleMarker(state.start, { radius: 9, color: '#fff', weight: 3, fillColor: '#163d7a', fillOpacity: 1 }).addTo(map).bindTooltip('Start');
+  if (friendMk) friendMk.remove(); friendMk = null;
+  if (state.friend && state.shape === 'meet') friendMk = L.circleMarker(state.friend, { radius: 9, color: '#fff', weight: 3, fillColor: '#8e44ad', fillOpacity: 1 }).addTo(map).bindTooltip("Friend's start");
+  if (state.finish) finishMk = L.circleMarker(state.finish, { radius: 9, color: '#fff', weight: 3, fillColor: '#2f80ed', fillOpacity: 1 }).addTo(map).bindTooltip('Finish');
+  avoidLayers.forEach(l => l.remove()); avoidLayers = [];
+  state.avoid.forEach(a => a.show.length > 1
+    ? avoidLayers.push(L.polyline(a.show, { color: '#d64550', weight: 7, opacity: .55, dashArray: '6 8' }).addTo(map))
+    : avoidLayers.push(L.circle(a.show[0], { radius: 70, color: '#d64550', weight: 2, fillOpacity: .2 }).addTo(map)));
+  if (state.shape === 'meet' && state.meetEnd === 'custom' && state.meetFinish) avoidLayers.push(L.circleMarker(state.meetFinish, { radius: 9, color: '#fff', weight: 3, fillColor: '#2f80ed', fillOpacity: 1 }).addTo(map).bindTooltip('Finish together'));
+  if (state.meetAt && state.shape === 'meet') avoidLayers.push(L.circleMarker([state.meetAt.pt[1], state.meetAt.pt[0]], { radius: 10, color: '#fff', weight: 3, fillColor: '#f2b705', fillOpacity: 1 }).addTo(map).bindTooltip('Meet here'));
+  state.vias.forEach(v => v.pts.length > 1
+    ? avoidLayers.push(L.polyline(v.pts, { color: '#2f80ed', weight: 8, opacity: .5, dashArray: '2 10' }).addTo(map))
+    : avoidLayers.push(L.circleMarker(v.pts[0], { radius: 8, color: '#fff', weight: 3, fillColor: '#2f80ed', fillOpacity: 1 }).addTo(map)));
+  $('#maphint').textContent = state.picking === 'friend' ? "Tap your friend's start" : state.picking === 'meet' ? 'Tap where you want to meet' : state.picking === 'mfinish' ? 'Tap where you finish together' : state.picking === 'via' ? 'Tap the spot to run through' : state.picking === 'avoid' ? 'Tap the spot to avoid' : state.picking === 'finish' ? 'Tap the map to set your finish' : state.start ? 'Tap the map to move your start' : 'Tap the map to set your start';
+}
+function setStart(p, label) {
+  setStatus('');
+  state.start = p; store.set('start', p);
+  $('#startTxt').textContent = `Start: ${label} (${p[0].toFixed(4)}, ${p[1].toFixed(4)})`;
+  drawMarkers(); if (map) map.setView(p, Math.max(map.getZoom(), 14));
+}
+const ll0 = c => [c[1], c[0]];
+function drawRoutes() {
+  lines.forEach(l => l.remove()); lines = [];
+  if (!map) return;
+  const L0 = list();
+  if (state.view === 'find') L0.forEach((r, i) => {
+    if (i === state.sel) return;
+    lines.push(L.polyline(r.coords.map(c => [c[1], c[0]]), { color: '#163d7a', weight: 4, opacity: .45 }).addTo(map).on('click', () => select(i)));
+  });
+  const r = L0[state.sel];
+  if (r && r.legs) { // meet-up: your leg, friend's leg, then together
+    const all = [];
+    [['friend', '#8e44ad'], ['you', '#2f80ed'], ['together', '#163d7a']].forEach(([k, col]) => {
+      const ll = r.legs[k].map(c => [c[1], c[0]]); all.push(...ll);
+      lines.push(L.polyline(ll, { color: '#fff', weight: 9, opacity: .9 }).addTo(map));
+      lines.push(L.polyline(ll, { color: col, weight: 5, dashArray: k === 'together' ? null : null }).addTo(map));
+    });
+    lines.push(L.circleMarker(ll0(r.legs.together[0]), { radius: 9, color: '#fff', weight: 3, fillColor: '#f2b705', fillOpacity: 1 }).addTo(map).bindTooltip('Meet here: ' + r.meet.name));
+    map.fitBounds(L.latLngBounds(all), { padding: [24, 24] });
+  } else if (r) {
+    const ll = r.coords.map(c => [c[1], c[0]]);
+    lines.push(L.polyline(ll, { color: '#fff', weight: 9, opacity: .9 }).addTo(map));
+    lines.push(L.polyline(ll, { color: '#2f80ed', weight: 5 }).addTo(map));
+    if (r.workout && r.workout.on) wkSections(r.workout).filter(x => x.kind === 'effort').forEach(sct => {
+      const seg = sliceDist(r.coords, r.distance, sct.from, sct.to).map(ll0); if (seg.length < 2) return;
+      lines.push(L.polyline(seg, { color: '#f2b705', weight: 7 }).addTo(map).bindTooltip(sct.label));
+      lines.push(L.circleMarker(seg[0], { radius: 6, color: '#fff', weight: 2, fillColor: '#f2b705', fillOpacity: 1 }).addTo(map).bindTooltip(sct.label + ' starts'));
+    });
+    map.fitBounds(L.latLngBounds(ll), { padding: [24, 24] });
+  }
+  drawMarkers();
+}
+
+// ---------- UI ----------
+function setStatus(t, err) { const s = $('#status'); s.textContent = t; s.classList.toggle('err', !!err); }
+function renderSeg(el, opts, cur, onPick) {
+  el.innerHTML = Object.entries(opts).map(([k, v]) => `<button type="button" data-k="${k}" aria-pressed="${k === cur}">${esc(typeof v === 'string' ? v : v.name)}</button>`).join('');
+  el.querySelectorAll('button').forEach(b => b.onclick = () => onPick(b.dataset.k));
+}
+function renderTypes() { renderSeg($('#types'), TYPES, state.type, k => { state.type = k; store.set('type', k); renderTypes(); }); $('#typeDesc').textContent = TYPES[state.type].desc; }
+function renderGreens() { renderSeg($('#greens'), GREEN_LBL, state.greenPref, k => { state.greenPref = k; store.set('green', k); renderGreens(); }); }
+function renderShapes() {
+  renderSeg($('#shapes'), SHAPES, state.shape, k => { state.shape = k; store.set('shape', k); renderShapes(); });
+  $('#finishRow').hidden = state.shape !== 'oneway'; renderFinish();
+  $('#shapeDesc').textContent = SHAPE_DESC[state.shape] || '';
+  $('#parkRow').hidden = state.shape !== 'parks';
+  renderSeg($('#parkEnds'), { home: 'Back to start', park: 'Finish at the park' }, state.parkEnd, k => { state.parkEnd = k; store.set('parkEnd', k); renderShapes(); });
+  renderSeg($('#scenics'), { on: 'Scenic way there (15 km+)', off: 'Direct way there' }, state.scenic, k => { state.scenic = k; store.set('scenic', k); renderShapes(); });
+  $('#meetRow').hidden = state.shape !== 'meet';
+  if (state.shape === 'meet') renderMeet();
+}
+function renderFinish() {
+  $('#finishTxt').textContent = state.finish ? `Finish set (${state.finish[0].toFixed(4)}, ${state.finish[1].toFixed(4)}). Distance follows the route there.` : 'Finish: picked automatically to match your distance. Or set your own.';
+  $('#clearFinish').hidden = !state.finish; drawMarkers();
+}
+function setDist(v) {
+  v = Math.min(50, Math.max(3, Math.round((+v || 10) * 10) / 10)); state.dist = v; store.set('dist', v);
+  $('#dist').value = v; $('#distN').value = v; $('#distOut').textContent = v + ' km';
+}
+// ---------- favourites ----------
+function saveFavs() {
+  try { localStorage.setItem('rf_favs', JSON.stringify(state.favs, (k, v) => k === '_cells' ? undefined : v)); return true; }
+  catch (e) { setStatus('Could not save: browser storage is full. Delete or export some favourites.', true); return false; }
+}
+const favIdx = r => state.favs.findIndex(f => f.id === r.id);
+function routeName(r) {
+  const t = TYPES[r.type] || TYPES.easy;
+  return r.meet ? `Meet-up at ${r.meet.name} ${fmtKm(r.distance)} km` : r.park ? `${r.park.name} ${fmtKm(r.distance)} km ${t.name.toLowerCase()}` : `${t.name} ${fmtKm(r.distance)} km ${SHAPES[r.shape].toLowerCase()}`;
+}
+function toggleFav(i) {
+  const r = list()[i], k = favIdx(r);
+  if (k >= 0) { state.favs.splice(k, 1); saveFavs(); setStatus('Removed from favourites.'); }
+  else {
+    const f = Object.assign({}, r, {
+      coords: r.coords.map(c => [+c[0].toFixed(5), +c[1].toFixed(5), c[2] != null ? Math.round(c[2] * 10) / 10 : null]),
+      name: routeName(r), saved: new Date().toISOString(), start: state.start
+    });
+    delete f.roads; delete f.legs;
+    state.favs.unshift(f);
+    if (saveFavs()) setStatus('Saved to favourites. You can rename it there.'); else state.favs.shift();
+  }
+  if (state.view === 'favs' && state.sel >= state.favs.length) state.sel = Math.max(0, state.favs.length - 1);
+  renderViews(); renderResults(); if (state.view === 'favs') drawRoutes();
+}
+function renderViews() {
+  renderSeg($('#views'), { find: `Results (${state.results.length})`, favs: `Favourites & my routes (${state.favs.length})` }, state.view,
+    k => { state.view = k; state.sel = 0; renderViews(); renderResults(); drawRoutes(); });
+  $('#favTools').hidden = state.view !== 'favs';
+}
+function exportFavs() {
+  if (!state.favs.length) { setStatus('No favourites to export yet.', true); return; }
+  download(JSON.stringify({ app: 'waymark-run-co', version: 1, favs: state.favs }), 'waymark-favourites.json', 'application/json');
+}
+function importFavs(file) {
+  const fr = new FileReader();
+  fr.onload = () => {
+    try {
+      const d = JSON.parse(fr.result), incoming = (d.favs || []).filter(f => f && f.id && Array.isArray(f.coords));
+      let added = 0;
+      for (const f of incoming) if (favIdx(f) < 0) { state.favs.push(f); added++; }
+      if (saveFavs()) setStatus(`Imported ${added} favourite${added === 1 ? '' : 's'}.`);
+      renderViews(); renderResults(); drawRoutes();
+    } catch (e) { setStatus('That file is not a favourites export.', true); }
+  };
+  fr.readAsText(file);
+}
+
+// ---------- route cards ----------
+function renderResults() {
+  const easy = parsePace(store.get('pace', '5:45')), L0 = list(), favView = state.view === 'favs';
+  if (!L0.length) {
+    $('#results').innerHTML = `<p class="empty">${favView ? 'No saved routes yet. Tap Save on any route, or Import your Strava routes file.' : 'Routes will appear here.'}</p>`;
+    $('#profileWrap').hidden = true; renderAdjust(); return;
+  }
+  $('#results').innerHTML = L0.map((r, i) => {
+    const t = TYPES[r.type] || TYPES.easy, time = fmtTime(routeTime(r, easy));
+    const other = Math.max(0, 1 - (r.main || 0) - (r.off || 0)), saved = favIdx(r) >= 0;
+    if (r.green == null) r.green = greenShare(r.coords);
+    const label = r.park ? esc(r.park.name) : (i === 0 ? 'Best match' : 'Option ' + (i + 1));
+    const head = favView
+      ? `<input type="text" class="fname" data-name="${i}" value="${esc(r.name || routeName(r))}" aria-label="Route name">`
+      : `<span class="rank">${label}${i === state.sel ? ' <span class="sel-tag">· on map</span>' : ''}</span>`;
+    let meta = `${esc(t.name)} · ${esc(SHAPES[r.shape] || '')}`;
+    if (r.park) {
+      const pk = r.park, back = pk.back == null ? (pk.finish ? 0 : pk.approach) : pk.back;
+      meta += ` · ${pk.laps} × ${fmtKm(pk.lap)} km lap${pk.laps > 1 ? 's' : ''}`;
+      if (pk.approach > 50) meta += pk.finish ? ` + ${fmtKm(pk.approach)} km ${pk.scenic ? 'scenic ' : ''}there, finish at the park`
+        : Math.abs(back - pk.approach) > 300 ? ` + ${fmtKm(pk.approach)} km ${pk.scenic ? 'scenic ' : ''}there, ${fmtKm(back)} km back` : ` + ${fmtKm(pk.approach)} km each way`;
+      if (pk.traced === false) meta += ' · approximate lap';
+    }
+    if (r.meet) meta += ` · meet at ${esc(r.meet.name)} · you ${fmtKm(r.meet.you)} km, friend ${fmtKm(r.meet.friend)} km, ${fmtKm(r.meet.together)} km together to ${esc(r.meet.finishName || 'the finish')}`;
+    if (r.source === 'strava') meta += ' · from Strava';
+    if (favView && r.saved && r.source !== 'strava') meta += ` · saved ${new Date(r.saved).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}`;
+    return `<div class="card${i === state.sel ? ' sel' : ''}" data-i="${i}">
+      <div class="top">${head}<span class="meta">${meta}</span></div>
+      <div class="stats">
+        <div><span class="num">${fmtKm(r.distance)}</span><small>km</small></div>
+        <div><span class="num">${Math.round(r.ascent)}</span><small>m climb</small></div>
+        <div><span class="num">${time}</span><small>est. time</small></div>
+        <div><span class="num">${pct(r.green)}</span><small>green</small></div>
+      </div>
+      ${r.main == null ? '' : `<div class="bars" aria-hidden="true"><i style="width:${r.off * 100}%;background:#2e9e6a"></i><i style="width:${other * 100}%;background:#a7b3c4"></i><i style="width:${r.main * 100}%;background:#d64550"></i></div>
+      <div><span class="key"><b style="background:#2e9e6a"></b>Paths & parks</span><span class="key"><b style="background:#a7b3c4"></b>Streets</span><span class="key"><b style="background:#d64550"></b>Main roads</span></div>`}
+      ${r.workout && r.workout.on ? `<p class="wk">${wkText(r.workout)}</p>` : ''}
+      <p class="why">${esc((r.why || []).join(' · ') || 'Balanced route')}</p>
+      <div class="acts"><button type="button" class="primary" data-gpx="${i}">${r.legs ? 'Your GPX' : 'Download GPX'}</button>${r.legs ? `<button type="button" data-fgpx="${i}">Friend's GPX</button>` : ''}${favView
+        ? `<button type="button" data-fav="${i}">Delete</button>`
+        : `<button type="button" data-fav="${i}" class="${saved ? 'btn-on' : ''}" aria-pressed="${saved}">${saved ? '★ Saved' : '☆ Save'}</button>`}</div>
+    </div>`;
+  }).join('');
+  const R0 = $('#results');
+  R0.querySelectorAll('.card').forEach(c => c.onclick = e => { if (!e.target.closest('button,input')) select(+c.dataset.i); });
+  R0.querySelectorAll('[data-gpx]').forEach(b => b.onclick = () => gpx(+b.dataset.gpx));
+  R0.querySelectorAll('[data-fgpx]').forEach(b => b.onclick = () => gpx(+b.dataset.fgpx, 'friend'));
+  R0.querySelectorAll('[data-fav]').forEach(b => b.onclick = () => toggleFav(+b.dataset.fav));
+  R0.querySelectorAll('[data-name]').forEach(inp => inp.onchange = () => { state.favs[+inp.dataset.name].name = inp.value.trim() || routeName(state.favs[+inp.dataset.name]); saveFavs(); });
+  $('#profileWrap').hidden = false;
+  drawProfile(); renderAdjust();
+}
+function select(i) { state.sel = i; renderResults(); drawRoutes(); }
+
+// elevation profile
+const prof = $('#prof');
+function drawProfile() {
+  const r = list()[state.sel]; if (!r) { prof.innerHTML = ''; return; }
+  if (!r.coords.some(c => c[2] != null)) { prof.innerHTML = ''; $('#profTxt').textContent = 'No elevation data for this route'; return; }
+  const W = prof.clientWidth, H = prof.clientHeight; if (!W || !H) return;
+  const d = cumDist(r.coords), z = r.coords.map(c => c[2] || 0);
+  const zMin = Math.min(...z), zMax = Math.max(...z), span = Math.max(20, zMax - zMin);
+  const pl = 34, pb = 20, x = v => pl + v / d[d.length - 1] * (W - pl - 6), y = v => 8 + (1 - (v - zMin) / span) * (H - 8 - pb);
+  const step = Math.max(1, Math.floor(r.coords.length / 400));
+  let path = ''; for (let i = 0; i < z.length; i += step) path += (path ? 'L' : 'M') + x(d[i]).toFixed(1) + ',' + y(z[i]).toFixed(1);
+  path += 'L' + x(d[d.length - 1]).toFixed(1) + ',' + y(z[z.length - 1]).toFixed(1);
+  const area = path + `L${x(d[d.length - 1]).toFixed(1)},${H - pb}L${pl},${H - pb}Z`;
+  const km = d[d.length - 1] / 1000, tick = km > 25 ? 10 : km > 10 ? 5 : km > 4 ? 2 : 1;
+  let ticks = ''; if (W > 300) for (let k = tick; k < km; k += tick) ticks += `<text x="${x(k * 1000)}" y="${H - 4}" text-anchor="middle" font-size="12" fill="currentColor" opacity=".6">${k}</text>`;
+  prof.innerHTML = `<path d="${area}" fill="#2f80ed" opacity=".15"/><path d="${path}" fill="none" stroke="#2f80ed" stroke-width="2"/>
+    <text x="0" y="14" font-size="12" fill="currentColor" opacity=".6">${Math.round(zMin + span)}m</text><text x="0" y="${H - pb}" font-size="12" fill="currentColor" opacity=".6">${Math.round(zMin)}m</text>${ticks}`;
+  $('#profTxt').textContent = `${Math.round(r.ascent)} m up · ${Math.round(r.descent)} m down`;
+}
+const profRO = new ResizeObserver(drawProfile); profRO.observe(prof);
+
+// downloads
+function download(text, filename, mime) {
+  const url = URL.createObjectURL(new Blob([text], { type: mime }));
+  const a = document.createElement('a'); a.href = url; a.download = filename;
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+function gpx(i, who) {
+  const r0 = list()[i], friend = who === 'friend' && r0.legs;
+  const r = friend ? { ...r0, coords: r0.legs.friend.concat(r0.legs.together.slice(1)) } : r0, name = (r0.name || routeName(r0)) + (friend ? ' (friend)' : '');
+  const pts = r.coords.map(c => `<trkpt lat="${(+c[1]).toFixed(6)}" lon="${(+c[0]).toFixed(6)}">${c[2] != null ? `<ele>${(+c[2]).toFixed(1)}</ele>` : ''}</trkpt>`).join('\n');
+  let wpts = '';
+  if (r0.workout && r0.workout.on && !friend) wkSections(r0.workout).filter(x => x.kind === 'effort').forEach(sct => {
+    const seg = sliceDist(r0.coords, r0.distance, sct.from, sct.to); if (seg.length < 2) return;
+    [[seg[0], sct.label + ' start'], [seg[seg.length - 1], sct.label + ' end']].forEach(([c, nm]) => { wpts += `<wpt lat="${(+c[1]).toFixed(6)}" lon="${(+c[0]).toFixed(6)}"><name>${esc(nm)}</name><sym>Flag</sym></wpt>\n`; });
+  });
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Waymark Run Co." xmlns="http://www.topografix.com/GPX/1/1">\n<metadata><name>${esc(name)}</name></metadata>\n${wpts}<trk><name>${esc(name)}</name><type>running</type><trkseg>\n${pts}\n</trkseg></trk>\n</gpx>`;
+  download(xml, name.replace(/[^\w.-]+/g, '-').replace(/-+/g, '-') + '.gpx', 'application/gpx+xml');
+}
+
+// ---------- adjusting a route ----------
+function snapshot() { return { results: state.results, sel: state.sel, dist: state.dist, avoid: state.avoid.slice(), vias: state.vias.slice(), tweak: { ...state.tweak }, workout: state.workout ? { ...state.workout } : null, chat: state.chat.slice() }; }
+function pushHistory() { state.history.push(snapshot()); if (state.history.length > 15) state.history.shift(); }
+function saveAvoid() { store.set('avoid', state.avoid); renderAvoid(); drawMarkers(); }
+function renderAvoid() {
+  $('#avoidBox').hidden = !state.avoid.length;
+  $('#avoidList').innerHTML = state.avoid.map((a, i) => `<button type="button" class="chip-x" data-a="${i}">${esc(a.label)}<b aria-label="remove">✕</b></button>`).join('');
+  $('#avoidList').querySelectorAll('[data-a]').forEach(b => b.onclick = () => { state.avoid.splice(+b.dataset.a, 1); saveAvoid(); setStatus('Removed. Press Find routes or adjust to re-plan.'); });
+}
+function renderAdjust() {
+  const r = state.view === 'find' ? state.results[state.sel] : null;
+  $('#adjust').hidden = !r; $('#undo').disabled = !state.history.length; $('#undo2').hidden = !!r || !state.history.length;
+  if (!r) return;
+  const by = {}; (r.roads || []).forEach(x => { by[x.name] = by[x.name] || { name: x.name, dist: 0, pts: [] }; by[x.name].dist += x.dist; by[x.name].pts.push(x.pts); });
+  const top = Object.values(by).filter(x => x.dist > 150).sort((a, b) => b.dist - a.dist).slice(0, 8);
+  state._roads = top;
+  const opts = viaOptions(); state._vias = opts;
+  $('#viaOpts').innerHTML = opts.map((x, i) => `<button type="button" class="chip-x" data-via="${i}"><i>+</i>${esc(x.name)} · ${x.away < 1000 ? Math.round(x.away / 10) * 10 + ' m' : fmtKm(x.away) + ' km'} away</button>`).join('');
+  $('#viaOpts').querySelectorAll('[data-via]').forEach(b => b.onclick = () => { const x = state._vias[+b.dataset.via]; addVia({ ...x }); });
+  $('#roads').innerHTML = top.length ? top.map((x, i) => `<button type="button" class="chip-x" data-road="${i}">${esc(x.name)} · ${fmtKm(x.dist)} km<b>✕</b></button>`).join('') : '<p class="sub" style="margin:0">No named roads over 150 m on this route.</p>';
+  $('#roads').querySelectorAll('[data-road]').forEach(b => b.onclick = () => avoidRoad(state._roads[+b.dataset.road]));
+}
+function roadAvoid(x) {
+  const start = [state.start[1], state.start[0]], polys = [], show = [];
+  for (const seg of x.pts) {
+    let acc = 1e9;
+    seg.forEach((q, i) => {
+      if (i) acc += hav(seg[i - 1], q);
+      if (acc >= 70 && hav(q, start) > 120) { polys.push(octagon(q, 35)); acc = 0; }
+    });
+    show.push(...seg.map(q => [q[1], q[0]]));
+  }
+  return polys.length ? { label: x.name, show, polys: polys.slice(0, 60) } : null;
+}
+function avoidRoad(x) {
+  const a = roadAvoid(x);
+  if (!a) { setStatus('That road is right by your start, so it cannot be avoided.', true); return; }
+  addAvoid(a, `Avoiding ${x.name}`);
+}
+function renderVias() {
+  $('#viaBox').hidden = !state.vias.length;
+  $('#viaList').innerHTML = state.vias.map((v, i) => `<button type="button" class="chip-x" data-v="${i}">${esc(v.name)}<b aria-label="remove">✕</b></button>`).join('');
+  $('#viaList').querySelectorAll('[data-v]').forEach(b => b.onclick = () => { pushHistory(); state.vias.splice(+b.dataset.v, 1); renderVias(); drawMarkers(); adjust('Removed that point', 40); });
+}
+function addVia(v) {
+  pushHistory();
+  if (state.shape !== 'loop' && !(state.shape === 'oneway' && state.finish)) { state.shape = 'loop'; store.set('shape', 'loop'); renderShapes(); }
+  state.vias.push(v); renderVias(); drawMarkers();
+  adjust(`Re-planned to pass ${v.name}`, 30);
+}
+function addAvoid(a, msg) { pushHistory(); state.avoid.push(a); saveAvoid(); adjust(msg, 45); }
+async function adjust(msg, stay) {
+  const r = state.results[state.sel];
+  state.bias = r ? { cells: cells(r.coords), w: stay } : null;
+  await go(msg);
+  state.bias = null;
+}
+function tweak(t) {
+  pushHistory();
+  const step = state.dist < 15 ? 2 : 5;
+  if (t === 'longer') { setDist(state.dist + step); fitWorkout(); adjust(`Making it about ${step} km longer`, 50); }
+  if (t === 'shorter') { setDist(state.dist - step); fitWorkout(); adjust(`Making it about ${step} km shorter`, 50); }
+  if (t === 'greener') { state.tweak.green += 60; adjust('Favouring parks and paths more', 20); }
+  if (t === 'flatter') { state.tweak.climb += 4; adjust('Favouring flatter options', 20); }
+}
+function undo() {
+  const h = state.history.pop(); if (!h) return;
+  Object.assign(state, { results: h.results, sel: h.sel, avoid: h.avoid, vias: h.vias, tweak: h.tweak, view: 'find', workout: h.workout, chat: h.chat || state.chat }); store.set('workout', h.workout); renderVias(); renderWorkout(); renderChat();
+  setDist(h.dist); saveAvoid(); renderViews(); renderResults(); drawRoutes(); setStatus('Undone.');
+}
+
+// ---------- Ask Claude ----------
+const CLAUDE_MODELS = { 'claude-haiku-5-5': 'Haiku · fast', 'claude-sonnet-5-5': 'Sonnet · smarter' };
+const ckey = () => cleanKey(store.get('ckey', ''));
+const cmodel = () => CLAUDE_MODELS[store.get('cmodel', '')] ? store.get('cmodel') : 'claude-haiku-5-5';
+const compass = (from, to) => ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round(((deg(Math.atan2((to[0] - from[0]) * Math.cos(rad(from[1])), to[1] - from[1])) + 360) % 360) / 45) % 8];
+function placeCatalogue() { // every park and canal/river stretch Claude may add, with distance and direction from the start
+  const o = [state.start[1], state.start[0]], out = [];
+  CORRIDORS.forEach(c => {
+    let best = 0; c.pts.forEach((q, i) => { if (hav(o, [q[1], q[0]]) < hav(o, [c.pts[best][1], c.pts[best][0]])) best = i; });
+    const a = Math.max(0, best - 1), pts = c.pts.slice(a, a + 3), q = c.pts[best];
+    let len = 0; for (let k = 1; k < pts.length; k++) len += hav([pts[k - 1][1], pts[k - 1][0]], [pts[k][1], pts[k][0]]);
+    out.push({ name: c.name, kind: 'canal/river path', pts, len, credit: len, away: hav(o, [q[1], q[0]]), dir: compass(o, [q[1], q[0]]) });
+  });
+  PARKS.forEach(p => out.push({ name: p[0], kind: 'park', pts: [[p[1], p[2]]], len: 0, credit: Math.min(p[3] * 2, 1600), away: hav(o, [p[2], p[1]]), dir: compass(o, [p[2], p[1]]) }));
+  return out.filter(x => x.away < 15000).sort((a, b) => a.away - b.away);
+}
+function describeRoute(r) {
+  const km = r.distance / 1000, bits = [`${fmtKm(r.distance)} km`, `${Math.round(r.ascent)} m climb`, `${pct(r.green)} in parks or by water`];
+  if (r.off != null) bits.push(`${pct(r.off)} on footpaths`, `${pct(r.main)} on main roads`);
+  bits.push(`${(r.turns / km).toFixed(1)} turns per km`, `${pct(r.overlap)} repeated ground`, `${Math.round((r.zig || 0) * km)} sharp turn-backs`);
+  if (r.via && r.via.length) bits.push('goes via ' + r.via.join(', '));
+  if (r.meet) bits.push(`meet-up at ${r.meet.name}: runner ${fmtKm(r.meet.you)} km, friend ${fmtKm(r.meet.friend)} km, ${fmtKm(r.meet.together)} km together to ${r.meet.finishName || 'the finish'}`);
+  if (r.park) bits.push(`${r.park.laps} laps of ${r.park.name} (${fmtKm(r.park.lap)} km each) plus ${fmtKm(r.park.approach)} km ${r.park.finish ? 'there' : 'each way'}`);
+  return bits.join('; ');
+}
+function routeBrief() {
+  const L = [];
+  L.push(`Settings: run type ${TYPES[state.type].name}; target ${state.dist} km; shape ${SHAPES[state.shape]}${state.shape === 'parks' ? ` (${state.parkEnd === 'park' ? 'finish at the park' : 'back to start'})` : ''}; green preference ${GREEN_LBL[state.greenPref]}. The runner is in London.`);
+  const R = state.results;
+  if (R.length) {
+    L.push(`Selected route (option ${state.sel + 1} of ${R.length}): ${describeRoute(R[state.sel])}.`);
+    const roads = state._roads || [];
+    if (roads.length) L.push('Named roads on the selected route, longest first: ' + roads.map(x => `${x.name} ${fmtKm(x.dist)} km`).join('; ') + '.');
+    R.forEach((r, i) => { if (i !== state.sel) L.push(`Other option ${i + 1}: ${describeRoute(r)}.`); });
+  } else L.push('No route has been planned yet.');
+  if (wkOn()) {
+    const w = state.workout;
+    L.push(`Workout: ${w.warm} km warm-up, ${w.reps} × ${w.rep} km at ${WK_PACE[w.pace].name} pace (${fmtPace(wkPaceSec(w))}), ${w.rec} km recovery jogs, ${w.cool} km cool-down; total ${wkTotal(w)} km.`);
+    const sr = state.results[state.sel];
+    if (sr && sr.wk) L.push(`On the selected route the hard parts have ${Math.round(sr.wk.climb)} m of climb and ${sr.wk.turnsKm.toFixed(1)} sharp turns per km.`);
+  } else L.push('Workout: none (steady run).');
+  L.push(`Runner's easy pace: ${fmtPace(parsePace(store.get('pace', '5:45')))}.`);
+  L.push('Must pass: ' + (state.vias.length ? state.vias.map(v => v.kind === 'point' ? 'a point the runner tapped' : v.name).join(', ') : 'nothing') + '.');
+  L.push('Avoiding: ' + (state.avoid.length ? state.avoid.map(a => a.label).join(', ') : 'nothing') + '.');
+  L.push('Places that can be added (name | type | distance and direction from start):\n' + placeCatalogue().slice(0, 30).map(x => `${x.name} | ${x.kind} | ${fmtKm(x.away)} km ${x.dir}`).join('\n'));
+  return L.join('\n');
+}
+const CLAUDE_SYSTEM = `You help a runner in London adjust a running route in the Waymark Run Co. route planner. You cannot draw paths yourself. You change the route only through the update_route tool, and the planner then re-plans it with a routing service.
+Rules:
+- Add or remove places only by their exact names from the "Places that can be added" list or the "Must pass" list. Avoid roads only by exact names from the "Named roads" list.
+- If the runner says the route is convoluted, zigzags, doubles back or feels unnatural, set simpler to true, and consider removing must-pass places that sit in awkward directions.
+- Keep distance_km unchanged unless the runner asks about distance. "A bit longer" means about 10-15%.
+- Workouts: set "workout" to create or change a session (warm-up, reps, rep length, recovery jog, cool-down, effort pace). Its total becomes the run distance, so do not also set distance_km. Effort paces: mp = marathon, thr = threshold/tempo, k10 = 10K, k5 = 5K. Typical: marathon-pace work 2-3 km reps or one long block; tempo one 5-8 km block; intervals 5-8 × 1 km with 0.4 km jogs. Warm-up and cool-down usually 1.5-3 km. If the runner wants the hard parts flatter or with fewer turns, set flatter or simpler. Set clear_workout to go back to a steady run.
+- Only use shape "parks" for laps of a park and "outback" for there-and-back runs.
+- If the request needs something the tools cannot do (for example a specific street not on the list, or traffic and crowd data), set action to "none" and say so briefly, suggesting the nearest thing you can do.
+- reply: one or two short, friendly sentences in British English, in km. Say what you changed and why. No lists.`;
+const CLAUDE_TOOL = {
+  name: 'update_route',
+  description: 'Apply changes to the runner\'s route settings, then the planner re-plans. Leave fields out when they should not change.',
+  input_schema: {
+    type: 'object',
+    properties: {
+      action: { type: 'string', enum: ['replan', 'none'], description: 'replan to apply changes; none to only reply' },
+      reply: { type: 'string', description: 'One or two sentences to show the runner' },
+      distance_km: { type: 'number', description: 'New target distance, 5 to 50' },
+      run_type: { type: 'string', enum: Object.keys(TYPES) },
+      shape: { type: 'string', enum: Object.keys(SHAPES) },
+      add_places: { type: 'array', items: { type: 'string' }, description: 'Exact names from the places list to pass through' },
+      remove_places: { type: 'array', items: { type: 'string' }, description: 'Exact names from the Must pass list to drop' },
+      clear_places: { type: 'boolean' },
+      avoid_roads: { type: 'array', items: { type: 'string' }, description: 'Exact names from the Named roads list' },
+      clear_avoids: { type: 'boolean' },
+      greener: { type: 'boolean', description: 'Favour parks, canals and river paths more' },
+      flatter: { type: 'boolean', description: 'Favour less climbing' },
+      simpler: { type: 'boolean', description: 'Favour fewer turns, fewer detours and no doubling back' },
+      keep_close: { type: 'boolean', description: 'false if the runner wants something quite different from the current route' },
+      workout: {
+        type: 'object', description: 'Create or change a workout session; its total sets the distance',
+        properties: {
+          warmup_km: { type: 'number' }, reps: { type: 'integer' }, rep_km: { type: 'number' },
+          recovery_km: { type: 'number' }, cooldown_km: { type: 'number' }, effort: { type: 'string', enum: Object.keys(WK_PACE) }
+        }
+      },
+      clear_workout: { type: 'boolean' }
+    },
+    required: ['action', 'reply']
+  }
+};
+async function claude(body) {
+  let res;
+  try {
+    res = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: { 'x-api-key': ckey(), 'anthropic-version': '2023-06-01', 'content-type': 'application/json', 'anthropic-dangerous-direct-browser-access': 'true' },
+      body: JSON.stringify(body)
+    });
+  } catch (e) { throw new Error('Could not reach Claude. Check your connection.'); }
+  let data = null; try { data = await res.json(); } catch (e) {}
+  if (!res.ok) {
+    const msg = data && data.error && data.error.message || ('error ' + res.status);
+    if (res.status === 401) throw new Error('Claude API key was not accepted. Check it in Settings.');
+    if (res.status === 429) throw new Error('Claude rate limit reached. Wait a moment and try again.');
+    if (res.status === 529 || res.status === 503) throw new Error('Claude is busy right now. Try again in a minute.');
+    if (res.status === 404 || /model/i.test(msg)) throw new Error('Claude model not available on your account (' + msg + '). Try the other model in Settings.');
+    throw new Error('Claude: ' + msg);
+  }
+  return data;
+}
+function renderChat() {
+  $('#chat').innerHTML = state.chat.map(m => `<div class="msg ${m.role === 'user' ? 'me' : m.err ? 'ai err' : 'ai'}">${esc(m.text)}${m.note ? `<small>${esc(m.note)}</small>` : ''}</div>`).join('');
+}
+async function applyClaude(e) {
+  pushHistory(); let changed = false; const missing = [];
+  if (e.run_type && TYPES[e.run_type] && e.run_type !== state.type) { state.type = e.run_type; store.set('type', e.run_type); renderTypes(); changed = true; }
+  if (e.shape && SHAPES[e.shape] && e.shape !== state.shape) { state.shape = e.shape; store.set('shape', e.shape); renderShapes(); changed = true; }
+  if (e.clear_workout && wkOn()) { setWorkout({ ...state.workout, on: false }); changed = true; }
+  if (e.workout && typeof e.workout === 'object') {
+    const cur = state.workout || WK_PRESETS.mp, x = e.workout, num = (v, d, lo, hi) => v == null || isNaN(+v) ? d : Math.min(hi, Math.max(lo, +v));
+    setWorkout({ warm: r1(num(x.warmup_km, cur.warm, 0, 30)), reps: Math.round(num(x.reps, cur.reps, 1, 20)), rep: r1(num(x.rep_km, cur.rep, 0.2, 30)),
+      rec: r1(num(x.recovery_km, cur.rec, 0, 5)), cool: r1(num(x.cooldown_km, cur.cool, 0, 30)), pace: WK_PACE[x.effort] ? x.effort : cur.pace || 'mp', on: true });
+    changed = true;
+  } else if (e.distance_km && Math.abs(e.distance_km - state.dist) >= 0.25) { setDist(e.distance_km); fitWorkout(); changed = true; }
+  const same = (a, b) => String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
+  if (e.clear_places && state.vias.length) { state.vias = []; changed = true; }
+  if (e.remove_places && e.remove_places.length) { const n = state.vias.length; state.vias = state.vias.filter(v => !e.remove_places.some(x => same(x, v.name))); changed = changed || n !== state.vias.length; }
+  const cat = placeCatalogue();
+  (e.add_places || []).forEach(nm => { const x = cat.find(c => same(c.name, nm)); if (!x) { missing.push(nm); return; } if (!state.vias.some(v => v.name === x.name)) { state.vias.push({ ...x }); changed = true; } });
+  if (state.vias.length && state.shape !== 'loop' && !(state.shape === 'oneway' && state.finish)) { state.shape = 'loop'; store.set('shape', 'loop'); renderShapes(); }
+  if (e.clear_avoids && state.avoid.length) { state.avoid = []; changed = true; }
+  (e.avoid_roads || []).forEach(nm => { const x = (state._roads || []).find(r => same(r.name, nm)); const a = x && roadAvoid(x); if (a) { state.avoid.push(a); changed = true; } else missing.push(nm); });
+  if (e.greener) { state.tweak.green += 60; changed = true; }
+  if (e.flatter) { state.tweak.climb += 4; changed = true; }
+  if (e.simpler) { state.tweak.simple += 1; changed = true; }
+  saveAvoid(); renderVias(); drawMarkers();
+  if (e.action === 'none' || !changed) { state.history.pop(); return { missing, replanned: false }; }
+  await adjust('Updated as Claude suggested', e.keep_close === false ? 0 : 30);
+  return { missing, replanned: true };
+}
+async function ask(text) {
+  if (!ckey()) { $('#settings').open = true; setStatus('Add your Claude API key in Settings to use Ask Claude.', true); return; }
+  if (!state.start) { setStatus('Set a start point first.', true); return; }
+  const btn = $('#askBtn'); btn.disabled = true; btn.textContent = '…';
+  state.chat.push({ role: 'user', text }); renderChat();
+  try {
+    const history = state.chat.slice(0, -1).filter(m => !m.err).slice(-6).map(m => ({ role: m.role, content: m.text }));
+    while (history.length && history[0].role !== 'user') history.shift();
+    const data = await claude({
+      model: cmodel(), max_tokens: 700, system: CLAUDE_SYSTEM, tools: [CLAUDE_TOOL], tool_choice: { type: 'tool', name: 'update_route' },
+      messages: [...history, { role: 'user', content: `${routeBrief()}\n\nRunner's request: ${text}` }]
+    });
+    const call = (data.content || []).find(c => c.type === 'tool_use');
+    if (!call) throw new Error('Claude did not suggest a change. Try rephrasing.');
+    const e = call.input || {};
+    const msg = { role: 'assistant', text: e.reply || 'Done.' };
+    state.chat.push(msg); renderChat();
+    const out = await applyClaude(e);
+    if (out.missing.length) msg.note = `Couldn't find: ${out.missing.join(', ')}`;
+    else if (!out.replanned && e.action !== 'none') msg.note = 'Nothing needed changing.';
+    renderChat();
+  } catch (err) {
+    state.chat.push({ role: 'assistant', text: err.message, err: true }); renderChat();
+  } finally { btn.disabled = false; btn.textContent = 'Send'; }
+}
+async function testClaude() {
+  store.set('ckey', cleanKey($('#ckey').value)); renderCkey();
+  if (!ckey()) { setStatus('Paste your Claude API key first.', true); return; }
+  setStatus('Testing Claude…');
+  try { await claude({ model: cmodel(), max_tokens: 5, messages: [{ role: 'user', content: 'Say OK' }] }); setStatus(`Claude works (${CLAUDE_MODELS[cmodel()]}).`); }
+  catch (e) { setStatus(e.message, true); }
+}
+function renderCkey() {
+  $('#ckeyState').textContent = ckey() ? `Claude key saved (…${ckey().slice(-6)})` : 'No Claude key saved. Get one at console.anthropic.com.';
+  renderSeg($('#cmodels'), CLAUDE_MODELS, cmodel(), k => { store.set('cmodel', k); renderCkey(); });
+}
+
+// main action
+async function go(adjusting) {
+  if (!key()) { $('#settings').open = true; setStatus('Add your OpenRouteService API key in Settings first.', true); return; }
+  if (!state.start) { setStatus('Set a start point first.', true); return; }
+  const btn = $('#go'); btn.disabled = true; btn.textContent = adjusting ? 'Adjusting…' : 'Finding routes…';
+  document.querySelectorAll('#tweaks button, #roads button, #viaOpts button').forEach(b => b.disabled = true);
+  if (!adjusting) state.tweak = { climb: 0, green: 0, simple: 0 };
+  const target = state.dist * 1000;
+  try {
+    let routes;
+    if (state.shape === 'parks') {
+      const long = target >= 15000, finish = state.parkEnd === 'park';
+      const radius = long ? Math.min(9000, target * 0.35) : Math.min(3000, Math.max(1500, target * 0.25));
+      setStatus('Finding parks near your start…');
+      let parks = anchorParks(state.start, radius, long).slice(0, 4), outlines = [];
+      if (!parks.length) { parks = (await findParks(state.start[0], state.start[1], radius)).slice(0, 4).map(x => ({ ...x, c: x.wps[0], r: x.size / 2 })); }
+      for (const p of parks) { // one at a time: the outline service allows one request per second
+        setStatus(`Tracing the outline of ${p.name}…`);
+        const cached = store.get('outline_' + p.name, null);
+        outlines.push(KNOWN_LAPS[p.name] ? null : await parkOutline(p));
+        if (!cached && !KNOWN_LAPS[p.name]) await sleep(1100);
+      }
+      setStatus(`Mapping laps of ${parks.map(p => p.name).join(', ')}…`);
+      const res = await Promise.allSettled(parks.map((p, i) => parkCandidate(p, target, finish, outlines[i], state.scenic === 'on')));
+      routes = res.filter(x => x.status === 'fulfilled' && x.value).map(x => x.value);
+      const failed = res.filter(x => x.status === 'rejected').map(x => x.reason && x.reason.message).filter(Boolean);
+      if (!routes.length) throw new Error(failed[0] || 'Could not route laps of nearby parks.');
+    } else if (state.shape === 'meet') {
+      if (!state.friend) throw new Error("Set your friend's start first (postcode or tap the map).");
+      const { spots, gap } = meetSpots(3);
+      if (gap * 1.3 > target * 1.1) setStatus(`Your starts are about ${fmtKm(gap * 1.3)} km apart on foot, so the split will run over ${state.dist} km each…`);
+      if (state.meetEnd === 'custom' && !state.meetFinish) throw new Error('Set where you finish (postcode or tap the map), or pick My start.');
+      if (state.meetMode === 'tap' && !state.meetAt) throw new Error('Tap the map where you want to meet.');
+      const use = state.meetAt ? [{ ...state.meetAt }] : state.meetMode === 'park' ? parksBetween(3) : spots;
+      if (!use.length) throw new Error('No parks or paths between you. Try Halfway or tap the map.');
+      if (!state.meetAt) setStatus(`Planning meet-ups at ${use.map(x => x.name).join(', ')}…`);
+      const res = await Promise.allSettled(use.map(meetCandidate));
+      routes = res.filter(x => x.status === 'fulfilled' && x.value).map(x => x.value);
+      if (!routes.length) { const e = res.find(x => x.status === 'rejected'); throw e ? e.reason : new Error('Could not plan a meet-up.'); }
+    } else if (state.shape === 'oneway' && state.finish && state.vias.length) {
+      setStatus('Routing through your points to your finish…');
+      const s0 = [state.start[1], state.start[0]], f0 = [state.finish[1], state.finish[0]];
+      const pts = [s0, ...state.vias.flatMap(v => v.pts.map(q => [q[1], q[0]])), f0], body = baseBody(pts);
+      body.radiuses = pts.map(() => 350);
+      const r = tidy(toRoute((await ors('/v2/directions/foot-walking/geojson', body)).features[0], false)); r.via = state.vias.map(v => v.name);
+      routes = [r];
+    } else if (state.shape === 'oneway' && state.finish) {
+      setStatus('Routing to your finish…'); routes = await fixedFinish();
+    } else {
+      const seed = Math.floor(Math.random() * 1000), b0 = Math.random() * 360;
+      const plans = state.shape === 'loop' ? anchorPlans(state.start, target, state.vias.length ? 5 : state.greenPref === 'low' ? 2 : 4, state.vias) : [];
+      const nRand = state.vias.length ? 0 : plans.length ? (state.greenPref === 'high' ? 3 : 4) : CANDIDATES;
+      setStatus(plans.length ? `Building ${plans.length} green routes via nearby parks and paths, plus ${nRand} others…` : `Trying ${CANDIDATES} routes and checking distance, climb and surfaces…`);
+      const res = await Promise.allSettled([...plans.map(anchorCandidate), ...Array.from({ length: nRand }, (_, i) => candidate(i, target, seed, b0))]);
+      routes = res.filter(x => x.status === 'fulfilled' && x.value).map(x => x.value);
+      if (!routes.length) { const e = res.find(x => x.status === 'rejected'); throw e ? e.reason : new Error('No routes found'); }
+    }
+    const stamp = Date.now().toString(36);
+    routes.forEach((r, i) => { score(r, target); r.type = state.type; r.shape = state.shape; r.id = stamp + '-' + i; if (wkOn()) r.workout = { ...state.workout }; });
+    routes.sort((a, b) => a.penalty - b.penalty);
+    const uniq = []; for (const r of routes) if (!uniq.some(u => r.meet ? u.meet && u.meet.name === r.meet.name && Math.abs(u.distance - r.distance) < 30 : r.park ? u.park && u.park.name === r.park.name : Math.abs(u.distance - r.distance) < 30 && Math.abs(u.ascent - r.ascent) < 3)) uniq.push(r);
+    state.results = uniq.slice(0, state.shape === 'parks' ? 4 : 3); state.sel = 0; state.view = 'find';
+    setStatus(adjusting ? `${adjusting}. Undo to go back.` : `Found ${state.results.length} route${state.results.length > 1 ? 's' : ''}. Tap a card to see it on the map${state.shape === 'parks' ? '' : '. Press again for different options'}.`);
+    renderViews(); renderResults(); drawRoutes();
+  } catch (e) {
+    setStatus(e.message || 'Something went wrong.', true);
+    if (adjusting && state.history.length) { const h = state.history.pop(); state.avoid = h.avoid; state.vias = h.vias; state.tweak = h.tweak; setDist(h.dist); saveAvoid(); renderVias(); }
+  }
+  finally { btn.disabled = false; btn.textContent = 'Find routes'; document.querySelectorAll('#tweaks button').forEach(b => b.disabled = false); renderAdjust(); }
+}
+
+// geocode: UK postcodes via postcodes.io, places via OpenStreetMap Nominatim (no key needed), ORS as a last resort
+async function getJSON(u) { const r = await fetch(u); if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }
+async function search(q, set) {
+  set = set || setStart;
+  setStatus('Searching…');
+  const pc = q.replace(/\s+/g, '').toUpperCase();
+  try {
+    if (/^[A-Z]{1,2}\d[A-Z\d]?\d[A-Z]{2}$/.test(pc)) {
+      const d = await getJSON('https://api.postcodes.io/postcodes/' + encodeURIComponent(pc));
+      set([d.result.latitude, d.result.longitude], d.result.postcode); return;
+    }
+    if (/^[A-Z]{1,2}\d[A-Z\d]?$/.test(pc)) {
+      const d = await getJSON('https://api.postcodes.io/outcodes/' + encodeURIComponent(pc));
+      set([d.result.latitude, d.result.longitude], d.result.outcode + ' (area centre)'); return;
+    }
+  } catch (e) { /* fall through to place search */ }
+  try {
+    const u = 'https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&countrycodes=gb&viewbox=-0.56,51.70,0.33,51.28&q=' + encodeURIComponent(q);
+    const d = await getJSON(u);
+    if (d[0]) { set([+d[0].lat, +d[0].lon], d[0].display_name.split(',').slice(0, 2).join(',')); return; }
+  } catch (e) { /* try ORS */ }
+  try {
+    if (!key()) throw new Error('no key');
+    const u = `https://api.heigit.org/pelias/v1/search?api_key=${encodeURIComponent(key())}&text=${encodeURIComponent(q)}&boundary.country=GB&focus.point.lat=${LONDON[0]}&focus.point.lon=${LONDON[1]}&size=1`;
+    const d = await getJSON(u); const f = d.features && d.features[0];
+    if (f) { set([f.geometry.coordinates[1], f.geometry.coordinates[0]], f.properties.label || q); return; }
+  } catch (e) {}
+  setStatus('No match found. Try a full postcode (e.g. SW11 1AA) or tap the map.', true);
+}
+
+// key test: one tiny walking route in central London
+async function testKey() {
+  saveKeyInput();
+  if (!key()) { setStatus('Paste your API key first.', true); return; }
+  setStatus('Testing key…');
+  try {
+    await ors('/v2/directions/foot-walking/geojson', { coordinates: [[-0.1276, 51.5072], [-0.1246, 51.5007]] });
+    setStatus('Key works. Routing is connected.');
+  } catch (e) { setStatus(e.message, true); }
+}
+
+// wire up
+$('#key').value = key();
+$('#pace').value = store.get('pace', '5:45');
+$('#settings').open = !key();
+function saveKeyInput() { store.set('key', cleanKey($('#key').value)); renderKeyState(); }
+function renderKeyState() { $('#keyState').textContent = key() ? `Key saved in this browser (…${key().slice(-6)})` : 'No key saved in this browser yet'; }
+$('#saveKey').onclick = () => { saveKeyInput(); setStatus(key() ? 'API key saved. Tap Test key to check it.' : 'API key cleared.'); };
+$('#testKey').onclick = testKey;
+renderKeyState();
+$('#pace').onchange = () => { store.set('pace', $('#pace').value.trim()); if (list().length) renderResults(); };
+$('#searchForm').onsubmit = e => { e.preventDefault(); const q = $('#q').value.trim(); if (q) search(q); };
+$('#locate').onclick = () => {
+  if (!navigator.geolocation) { setStatus('Location is not available in this browser.', true); return; }
+  setStatus('Finding you…');
+  navigator.geolocation.getCurrentPosition(p => { setStart([p.coords.latitude, p.coords.longitude], 'My location'); setStatus(''); },
+    () => setStatus('Could not get your location. Search or tap the map instead.', true), { enableHighAccuracy: true, timeout: 10000 });
+};
+$('#dist').oninput = e => { setDist(e.target.value); fitWorkout(); };
+$('#distN').onchange = e => { setDist(e.target.value); fitWorkout(); };
+$('#setFinish').onclick = () => { state.picking = 'finish'; drawMarkers(); setStatus('Tap the map where you want to finish.'); };
+$('#clearFinish').onclick = () => { state.finish = null; renderFinish(); };
+$('#go').onclick = () => go();
+$('#tweaks').querySelectorAll('[data-t]').forEach(b => b.onclick = () => tweak(b.dataset.t));
+$('#avoidSpot').onclick = () => { state.picking = 'avoid'; drawMarkers(); setStatus('Tap the map on the spot to avoid.'); };
+$('#undo').onclick = undo;
+// ---------- installable app ----------
+if ('serviceWorker' in navigator && window.isSecureContext && location.protocol !== 'file:') navigator.serviceWorker.register('/sw.js').catch(() => {});
+{
+  const standalone = (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone;
+  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent), box = $('#install');
+  const show = txt => { if (standalone || store.get('installDismissed', false)) return; $('#installTxt').textContent = txt; box.classList.add('show'); };
+  let deferred = null;
+  addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferred = e; $('#installBtn').hidden = false; show('Install Waymark as an app on this device.'); });
+  $('#installBtn').onclick = async () => { if (!deferred) return; deferred.prompt(); await deferred.userChoice.catch(() => {}); deferred = null; box.classList.remove('show'); };
+  $('#installX').onclick = () => { store.set('installDismissed', true); box.classList.remove('show'); };
+  if (ios && !standalone && window.isSecureContext) show('Install: tap Share, then "Add to Home Screen".');
+}
+$('#undo2').onclick = undo;
+$('#reset').onclick = () => {
+  pushHistory();
+  Object.assign(state, { results: [], sel: 0, chat: [], vias: [], avoid: [], tweak: { climb: 0, green: 0, simple: 0 }, meetAt: null, picking: 'start', view: 'find' });
+  saveAvoid(); renderVias(); renderChat(); renderViews(); renderResults(); renderShapes(); drawRoutes(); drawMarkers();
+  setStatus('Cleared routes, chat, added points and avoids. Undo brings them back.');
+};
+['#wkWarm', '#wkReps', '#wkRep', '#wkRec', '#wkCool'].forEach(id => $(id).onchange = readWorkoutInputs);
+$('#friendForm').onsubmit = e => { e.preventDefault(); const q = $('#fq').value.trim(); if (q) search(q, setFriend); };
+$('#mfForm').onsubmit = e => { e.preventDefault(); const q = $('#mfq').value.trim(); if (q) search(q, setMeetFinish); };
+$('#mfTap').onclick = () => { state.picking = 'mfinish'; drawMarkers(); setStatus('Tap the map where you finish together.'); };
+$('#friendTap').onclick = () => { state.picking = 'friend'; drawMarkers(); setStatus("Tap the map at your friend's start."); };
+$('#ckey').value = ckey();
+$('#saveCkey').onclick = () => { store.set('ckey', cleanKey($('#ckey').value)); renderCkey(); setStatus(ckey() ? 'Claude key saved. Tap Test Claude to check it.' : 'Claude key cleared.'); };
+$('#testCkey').onclick = testClaude;
+$('#askForm').onsubmit = e => { e.preventDefault(); const t = $('#ask').value.trim(); if (t) { $('#ask').value = ''; ask(t); } };
+$('#ask').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('#askForm').requestSubmit(); } };
+renderCkey();
+$('#addPoint').onclick = () => { state.picking = 'via'; drawMarkers(); setStatus('Tap the map where you want the route to go.'); };
+$('#clearVias').onclick = () => { pushHistory(); state.vias = []; renderVias(); drawMarkers(); adjust('Cleared your points', 30); };
+$('#clearAvoid').onclick = () => { pushHistory(); state.avoid = []; saveAvoid(); setStatus('Cleared. Press Find routes to re-plan.'); };
+renderAvoid();
+
+$('#exportFavs').onclick = exportFavs;
+$('#importBtn').onclick = () => $('#importFavs').click();
+$('#importBtn').onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('#importFavs').click(); } };
+$('#importFavs').onchange = e => { const f = e.target.files[0]; if (f) importFavs(f); e.target.value = ''; };
+setDist(state.dist); renderWorkout(); renderTypes(); renderGreens(); renderShapes(); renderViews(); renderResults();
+if (state.start) $('#startTxt').textContent = `Start: saved point (${state.start[0].toFixed(4)}, ${state.start[1].toFixed(4)})`;
+initMap();
+}
