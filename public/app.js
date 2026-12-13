@@ -21,12 +21,12 @@ const TYPES = {
     w: { climb: -6, main: 30, off: -10, overlap: 15, dist: 180, turns: 0, rough: 50 } }
 };
 const SHAPES = { loop: 'Loop', outback: 'Out & back', oneway: 'One-way', parks: 'Park loops', meet: 'Meet a friend' };
-const SHAPE_DESC = { meet: 'You and a friend each run the same distance to a green meeting spot, then run together to one of your starts. Distance is what each of you runs in total.', parks: 'Laps of the longest loop round a park. For 15 km and over it picks bigger parks further out, with a green route there, like a long run out to Victoria Park.' };
+const SHAPE_DESC = { meet: 'Find a green spot that is fair for both of you to get to, then a run together from there and back. Distance is the run together; getting there is shown separately (jog it as a warm-up, or take the bus).', parks: 'Laps of the longest loop round a park. For 15 km and over it picks bigger parks further out, with a green route there, like a long run out to Victoria Park.' };
 const CANDIDATES = 6;
 
 const state = {
   type: store.get('type', 'easy'), shape: store.get('shape', 'loop'), dist: store.get('dist', 10),
-  start: store.get('start', null), busy: false, greenPref: store.get('green', 'high'), parkEnd: store.get('parkEnd', 'home'), scenic: store.get('scenic', 'on'), friend: store.get('friend', null), meetEnd: store.get('meetEnd', 'me'), meetMode: store.get('meetMode', 'equal'), meetFinish: store.get('meetFinish', null), meetAt: null, avoid: store.get('avoid', []), vias: [], chat: [], workout: store.get('workout', null), tweak: { climb: 0, green: 0, simple: 0 }, bias: null, history: [], finish: null, picking: 'start', results: [], favs: [], view: 'find', sel: 0
+  start: store.get('start', null), busy: false, greenPref: store.get('green', 'high'), parkEnd: store.get('parkEnd', 'home'), scenic: store.get('scenic', 'on'), friend: store.get('friend', null), meetEnd: store.get('meetEnd', 'me'), meetMode: store.get('meetMode', 'suggest'), meetFinish: store.get('meetFinish', null), meetAt: null, avoid: store.get('avoid', []), vias: [], chat: [], workout: store.get('workout', null), tweak: { climb: 0, green: 0, simple: 0 }, bias: null, history: [], finish: null, picking: 'start', results: [], favs: [], view: 'find', sel: 0
 };
 const list = () => state.view === 'favs' ? state.favs : state.results;
 
@@ -162,8 +162,8 @@ async function greenData() { // London's towpaths, river paths and park laps, tr
     .then(g => (greenG = window.WaymarkPlanner.prepare(g))).catch(e => { greenNet = null; throw e; });
   return greenNet;
 }
-async function spineCandidate(plan) {
-  const o = [state.start[1], state.start[0]];
+async function spineCandidate(plan, origin) {
+  const o = origin || [state.start[1], state.start[0]];
   let w = WaymarkPlanner.waypoints(plan, o), f = null;
   for (let tries = 0; !f; tries++) { // a pin the router can't reach is dropped, up to 6 times
     const body = baseBody(w.pts); body.radiuses = w.radiuses;
@@ -541,63 +541,59 @@ function meetEnds() { // [lng,lat] of you, friend and the shared finish
   const F = state.meetEnd === 'friend' ? B : state.meetEnd === 'custom' && state.meetFinish ? [state.meetFinish[1], state.meetFinish[0]] : A;
   return { A, B, F };
 }
-function greenSpots() { // parks plus points along canal and river paths
-  const c = [];
-  PARKS.forEach(p => c.push({ name: p[0], pt: [p[2], p[1]], green: 1 }));
-  CORRIDORS.forEach(k => k.pts.forEach(q => c.push({ name: k.name, pt: [q[1], q[0]], green: 1 })));
-  return c;
-}
-function parksBetween(n) { // green spots roughly between both starts, fairest first
-  const { A, B } = meetEnds(), gap = hav(A, B);
-  const dx = B[0] - A[0], dy = B[1] - A[1], L2 = dx * dx + dy * dy || 1e-12;
-  const out = [];
-  for (const c of greenSpots()) {
-    const t = ((c.pt[0] - A[0]) * dx + (c.pt[1] - A[1]) * dy) / L2;
-    if (t < 0.12 || t > 0.88 || segDist(c.pt, A, B) > Math.max(1500, gap * 0.35)) continue;
-    const bal = Math.abs(hav(A, c.pt) - hav(B, c.pt)), o = out.find(x => x.name === c.name);
-    if (!o) out.push({ ...c, bal }); else if (bal < o.bal) Object.assign(o, c, { bal });
+// Fair green meeting spots: points along towpaths, river paths and park laps that are about the same
+// distance from both of you and not far for either, each with a good run starting there.
+function meetSpots(n) {
+  const { A, B } = meetEnds(), gap = hav(A, B), T = state.dist * 1000;
+  const mid = [(A[0] + B[0]) / 2, (A[1] + B[1]) / 2], maxR = Math.max(1500, gap * 0.7);
+  const cands = [];
+  const sample = (pts, name, kind) => {
+    let acc = 250;
+    for (let i = 1; i < pts.length; i++) {
+      acc += hav(pts[i - 1], pts[i]); if (acc < 250) continue; acc = 0;
+      const q = pts[i]; if (hav(q, mid) > maxR) continue;
+      const da = hav(A, q), db = hav(B, q);
+      cands.push({ name, pt: q, kind, da, db, score: Math.max(da, db) + 0.8 * Math.abs(da - db) });
+    }
+  };
+  greenG.spines.forEach(s => { if (s.len > 800) sample(s.pts, s.name, 'path'); });
+  greenG.parks.forEach(p => { if (p.loop && hav(p.c, mid) < maxR + 2000) sample(p.loop.pts, p.name, 'park'); });
+  cands.sort((x, y) => x.score - y.score);
+  const base = nm => nm.replace(/ (towpath|path)$/i, ''), out = [];
+  for (const c of cands) {
+    if (out.some(o => base(o.name) === base(c.name) || hav(o.pt, c.pt) < 1000)) continue;
+    const plans = WaymarkPlanner.plan(greenG, c.pt, T, { max: 2 });
+    if (!plans.length) continue; // no good run from here
+    out.push({ ...c, plan: plans[0] });
+    if (out.length >= n) break;
   }
-  return out.sort((a, b) => a.bal - b.bal).slice(0, n);
-}
-function meetSpots(n) { // equal-distance spots, sized to the target, green preferred
-  const { A, B, F } = meetEnds(), T = state.dist * 1000, cands = greenSpots();
-  const mid = [(A[0] + B[0]) / 2, (A[1] + B[1]) / 2], gap = hav(A, B);
-  const perp = [-(B[1] - A[1]) / Math.cos(rad(mid[1])), (B[0] - A[0]) * Math.cos(rad(mid[1]))], pl = Math.hypot(...perp) || 1;
-  for (let k = -12; k <= 12; k++) { const off = k * 400 / 111320 / pl; cands.push({ name: 'Halfway point', pt: [mid[0] + perp[0] * off, mid[1] + perp[1] * off], green: 0 }); }
-  const scored = cands.map(c => {
-    const da = hav(A, c.pt) * 1.3, db = hav(B, c.pt) * 1.3, df = hav(c.pt, F) * 1.3, you = da + df, fr = db + df;
-    return { ...c, score: Math.abs(da - db) / T * 2 + Math.max(0, you - T, fr - T) / T + Math.abs(Math.max(da, db) - T * 0.42) / T * 0.6 - c.green * 0.25 };
-  }).sort((a, b) => a.score - b.score);
-  const out = []; for (const c of scored) if (!out.some(o => (o.name === c.name && c.name !== 'Halfway point') || hav(o.pt, c.pt) < 700)) { out.push(c); if (out.length >= n) break; }
   return { spots: out, gap };
 }
 async function meetCandidate(spot) {
-  const { A, B, F } = meetEnds(), T = state.dist * 1000;
-  let [la, lb, lt] = await Promise.all([greenLeg(A, spot.pt, 0), greenLeg(B, spot.pt, 0), greenLeg(spot.pt, F, 0)]);
-  // even it out: whoever is closer takes a longer, green way to the meeting point
-  if (Math.abs(la.distance - lb.distance) > 300) {
-    const shortA = la.distance < lb.distance, want = Math.max(la.distance, lb.distance);
-    try {
-      const alt = await greenLeg(shortA ? A : B, spot.pt, want, spot.name, 1), cur = shortA ? la : lb; // one simple detour, not a chain
-      if (Math.abs(alt.distance - want) < Math.abs(cur.distance - want)) { if (shortA) la = alt; else lb = alt; }
-    } catch (e) {}
-  }
-  // then stretch the shared part through green places so each of you reaches the distance
-  const need = T - Math.max(la.distance, lb.distance);
-  if (need > lt.distance * 1.15) { try { const lt2 = await greenLeg(spot.pt, F, need, spot.name, 1); if (Math.abs(lt2.distance - need) < Math.abs(lt.distance - need)) lt = lt2; } catch (e) {} }
-  const you = la.distance + lt.distance, fr = lb.distance + lt.distance, distance = you;
-  const mix = key => (la.distance * la[key] + lt.distance * lt[key]) / (distance || 1);
-  const finishName = state.meetEnd === 'friend' ? "friend's start" : state.meetEnd === 'custom' ? 'your chosen finish' : 'your start';
-  return {
-    coords: la.coords.concat(lt.coords.slice(1)), distance, ascent: la.ascent + lt.ascent, descent: la.descent + lt.descent,
-    turns: la.turns + lt.turns, main: mix('main'), off: mix('off'), rough: mix('rough'), overlap: 0,
-    roads: [...(la.roads || []), ...(lt.roads || [])], via: lt.via,
-    legs: { you: la.coords, friend: lb.coords, together: lt.coords },
-    meet: { name: spot.name, you, friend: fr, together: lt.distance, finish: state.meetEnd, finishName, mode: state.meetMode }
-  };
+  const { A, B } = meetEnds(), T = state.dist * 1000, P = spot.pt;
+  const plan = spot.plan || (greenG && WaymarkPlanner.plan(greenG, P, T, { max: 1 })[0]);
+  const legTo = from => ors('/v2/directions/foot-walking/geojson', baseBody([from, P])).then(d => toRoute(d.features[0], false));
+  const loop = plan ? spineCandidate(plan, P) : (async () => { // no green plan from a tapped spot: a round trip from there
+    const body = baseBody([P]); body.options.round_trip = { length: Math.round(T), points: 4, seed: Math.floor(Math.random() * 1000) };
+    return tidy(toRoute((await ors('/v2/directions/foot-walking/geojson', body)).features[0], false));
+  })();
+  const [la, lb, run] = await Promise.all([legTo(A), legTo(B), loop]);
+  const atSpot = (/(path|towpath|walk|way|trail|greenway|canal|river)$/i.test(spot.name) ? 'on ' : 'at ') + spot.name;
+  return Object.assign(run, {
+    legs: { you: la.coords, friend: lb.coords, together: run.coords },
+    meet: { name: spot.name, where: atSpot, you: la.distance, friend: lb.distance, together: run.distance, finishName: 'the meeting point', mode: state.meetMode }
+  });
 }
-const MEET_MODES = { equal: 'Halfway, equal distance', park: 'A park between us', tap: 'Tap the map' };
+let spotCache = { key: '', spots: [] };
+function meetSpotsCached() {
+  if (!greenG || !state.start || !state.friend) return [];
+  const key = [state.start, state.friend, state.dist].join('|');
+  if (spotCache.key !== key) spotCache = { key, spots: meetSpots(5).spots };
+  return spotCache.spots;
+}
+const MEET_MODES = { suggest: 'Suggest a spot', tap: 'Tap the map' };
 function renderMeet() {
+  if (!MEET_MODES[state.meetMode]) state.meetMode = 'suggest'; // older saved choices
   $('#friendTxt').textContent = state.friend ? `Friend's start set (${state.friend[0].toFixed(3)}, ${state.friend[1].toFixed(3)})` : "No friend's start yet.";
   renderSeg($('#meetModes'), MEET_MODES, state.meetMode, k => {
     state.meetMode = k; store.set('meetMode', k); state.meetAt = null;
@@ -605,25 +601,18 @@ function renderMeet() {
     renderMeet(); drawMarkers();
   });
   const opts = {};
-  if (state.meetMode === 'park' && state.start && state.friend) { opts.any = 'Suggest for us'; parksBetween(6).forEach(x => { opts['p:' + x.name] = x.name; }); }
+  if (state.meetMode === 'suggest' && state.start && state.friend && greenG) { opts.any = 'Best for both'; meetSpotsCached().forEach(x => { opts['p:' + x.name] = x.name; }); }
   if (state.meetAt) opts['p:' + state.meetAt.name] = state.meetAt.name;
   renderSeg($('#meetOpts'), opts, state.meetAt ? 'p:' + state.meetAt.name : 'any', k => {
     if (k === 'any') state.meetAt = null;
-    else { const x = parksBetween(40).find(o => o.name === k.slice(2)); if (x) state.meetAt = { name: x.name, pt: x.pt }; }
+    else { const x = meetSpotsCached().find(o => o.name === k.slice(2)); if (x) state.meetAt = x; }
     renderMeet(); drawMarkers();
   });
-  if (state.meetMode === 'park' && state.start && state.friend && Object.keys(opts).length <= 1) $('#meetOpts').innerHTML = '<p class="sub" style="margin:0">No parks or paths between you. Try Halfway or tap the map.</p>';
-  renderSeg($('#meetEnds'), { me: 'My start', friend: "Friend's start", custom: 'Somewhere else' }, state.meetEnd, k => {
-    state.meetEnd = k; store.set('meetEnd', k);
-    if (k === 'custom' && !state.meetFinish) { state.picking = 'mfinish'; drawMarkers(); setStatus('Tap the map, or enter a postcode, for where you finish.'); }
-    renderMeet();
-  });
-  $('#finishCustom').hidden = state.meetEnd !== 'custom';
+  if (state.meetMode === 'suggest' && state.start && state.friend && greenG && Object.keys(opts).length <= 1) $('#meetOpts').innerHTML = '<p class="sub" style="margin:0">No green spots between you. Tap the map instead.</p>';
+  if (state.meetMode === 'suggest' && !greenG && state.friend) greenData().then(renderMeet).catch(() => {});
   const bits = [];
-  if (state.meetAt) bits.push(`Meeting at ${state.meetAt.name}.`);
-  else if (state.meetMode === 'equal') bits.push('Suggests spots where you both run the same distance, green ones first.');
-  else if (state.meetMode === 'park') bits.push('Pick a park, or let it suggest a few. Whoever is closer gets a longer, green way there.');
-  if (state.meetEnd === 'custom') bits.push(state.meetFinish ? `Finish set (${state.meetFinish[0].toFixed(3)}, ${state.meetFinish[1].toFixed(3)}).` : 'No finish set yet.');
+  if (state.meetAt) bits.push(`Meeting ${/(path|towpath|walk|way|trail|greenway|canal|river)$/i.test(state.meetAt.name) ? 'on' : 'at'} ${state.meetAt.name}.`);
+  else if (state.meetMode === 'suggest') bits.push('Suggests green spots that are fair for both of you, each with a good run from there.');
   $('#meetTxt').textContent = bits.join(' ');
 }
 function setFriend(p, label) { state.friend = p; store.set('friend', p); state.meetAt = null; renderMeet(); drawMarkers(); setStatus(`Friend's start: ${label}`); }
@@ -725,7 +714,7 @@ function score(r, target) {
   r.penalty = w.climb * climb + w.main * r.main + w.off * r.off + w.overlap * r.overlap * (r.plan && /park|out-back/.test(r.plan.kind) ? 0.3 : 1) +
     (fixed ? 0 : w.dist * distErr) + w.turns * turnsKm + w.rough * r.rough;
   r.green = greenShare(r.coords);
-  if (greenG && (state.shape === 'loop' || state.shape === 'outback')) { // "would someone run this?"
+  if (greenG && (state.shape === 'loop' || state.shape === 'outback' || state.shape === 'meet')) { // "would someone run this?"
     const kind = r.plan ? r.plan.kind : state.shape === 'outback' ? 'out-back' : 'loop', laps = r.plan && r.plan.laps;
     r.nat = WaymarkPlanner.metrics(greenG, r.coords, kind); r.green = r.nat.green; // traced green data beats the hand list
     r.natural = WaymarkPlanner.isNatural(r.nat, kind, laps);
@@ -738,7 +727,7 @@ function score(r, target) {
     r.penalty -= state.bias.w * (n / (mine.size || 1));
   }
   if (r.park && r.park.traced === false) r.penalty += 15;
-  if (r.meet) r.penalty += 300 * Math.abs(r.meet.you - r.meet.friend) / target + 150 * Math.abs(r.meet.friend - target) / target;
+  if (r.meet) r.penalty += 150 * Math.abs(r.meet.you - r.meet.friend) / target + 60 * Math.max(r.meet.you, r.meet.friend) / target; // fair, and not far for either
   r.penalty -= GREEN_W[state.greenPref] * r.green;
   r.zig = zigzags(r.coords);
   r.penalty += 3 * (r.nat ? 4 * r.nat.sharpPerKm : turnsKm); // fewer turns reads as a more natural route (geometric turns when known: router steps count every path junction)
@@ -748,7 +737,7 @@ function score(r, target) {
   r.climb = climb; r.distErr = distErr;
   const why = [];
   if (r.wk) why.push(`hard parts: ${Math.round(r.wk.climb)} m climb, ${r.wk.turnsKm.toFixed(1)} sharp turns per km`);
-  if (r.meet) { const d = Math.abs(r.meet.you - r.meet.friend); why.push(d < 300 ? 'even split' : `${fmtKm(d)} km difference between you`); }
+  if (r.meet) { const d = Math.abs(r.meet.you - r.meet.friend); why.push(d < 400 ? 'about the same distance for you both to get there' : `${fmtKm(d)} km further for ${r.meet.you > r.meet.friend ? 'you' : 'your friend'} to get there`); }
   const sim = similarTo(r); if (sim) why.push(`like your “${sim.name}” (${pct(sim.share)} shared)`);
   if (r.plan) why.push(r.plan.text); else if (r.via && r.via.length) why.push('via ' + r.via.join(', '));
   if (r.green >= 0.2) why.push(`${pct(r.green)} in parks or by water`);
@@ -776,7 +765,7 @@ function initMap() {
     const p = [e.latlng.lat, e.latlng.lng];
     if (state.picking === 'finish') { state.finish = p; state.picking = 'start'; drawMarkers(); renderFinish(); }
     else if (state.picking === 'friend') { state.picking = 'start'; setFriend(p, 'map point'); }
-    else if (state.picking === 'meet') { state.picking = 'start'; state.meetAt = { name: 'Your chosen spot', pt: [p[1], p[0]] }; renderMeet(); drawMarkers(); setStatus('Meeting point set. Press Find routes.'); }
+    else if (state.picking === 'meet') { state.picking = 'start'; state.meetAt = { name: 'your chosen spot', pt: [p[1], p[0]], kind: 'park' }; renderMeet(); drawMarkers(); setStatus('Meeting point set. Press Find routes.'); }
     else if (state.picking === 'mfinish') { state.picking = 'start'; setMeetFinish(p, 'map point'); }
     else if (state.picking === 'via') { state.picking = 'start'; addVia({ name: 'Your point ' + (state.vias.filter(v => v.kind === 'point').length + 1), pts: [p], len: 0, credit: 0, kind: 'point' }); }
     else if (state.picking === 'avoid') { state.picking = 'start'; addAvoid({ label: 'Spot you tapped', show: [p], polys: [octagon([p[1], p[0]], 70)] }, 'Avoiding the spot you tapped'); }
@@ -795,7 +784,7 @@ function drawMarkers() {
   state.avoid.forEach(a => a.show.length > 1
     ? avoidLayers.push(L.polyline(a.show, { color: '#d64550', weight: 7, opacity: .55, dashArray: '6 8' }).addTo(map))
     : avoidLayers.push(L.circle(a.show[0], { radius: 70, color: '#d64550', weight: 2, fillOpacity: .2 }).addTo(map)));
-  if (state.shape === 'meet' && state.meetEnd === 'custom' && state.meetFinish) avoidLayers.push(L.circleMarker(state.meetFinish, { radius: 9, color: '#fff', weight: 3, fillColor: '#2f80ed', fillOpacity: 1 }).addTo(map).bindTooltip('Finish together'));
+  if (false) avoidLayers.push(L.circleMarker(state.meetFinish, { radius: 9, color: '#fff', weight: 3, fillColor: '#2f80ed', fillOpacity: 1 }).addTo(map).bindTooltip('Finish together'));
   if (state.meetAt && state.shape === 'meet') avoidLayers.push(L.circleMarker([state.meetAt.pt[1], state.meetAt.pt[0]], { radius: 10, color: '#fff', weight: 3, fillColor: '#f2b705', fillOpacity: 1 }).addTo(map).bindTooltip('Meet here'));
   state.vias.forEach(v => v.pts.length > 1
     ? avoidLayers.push(L.polyline(v.pts, { color: '#2f80ed', weight: 8, opacity: .5, dashArray: '2 10' }).addTo(map))
@@ -823,7 +812,7 @@ function drawRoutes() {
     [['friend', '#8e44ad'], ['you', '#2f80ed'], ['together', '#163d7a']].forEach(([k, col]) => {
       const ll = r.legs[k].map(c => [c[1], c[0]]); all.push(...ll);
       lines.push(L.polyline(ll, { color: '#fff', weight: 9, opacity: .9 }).addTo(map));
-      lines.push(L.polyline(ll, { color: col, weight: 5, dashArray: k === 'together' ? null : null }).addTo(map));
+      lines.push(L.polyline(ll, { color: col, weight: 5, dashArray: k === 'together' || !(r.meet && r.meet.where) ? null : '2 9' }).addTo(map)); // getting there is dotted
     });
     lines.push(L.circleMarker(ll0(r.legs.together[0]), { radius: 9, color: '#fff', weight: 3, fillColor: '#f2b705', fillOpacity: 1 }).addTo(map).bindTooltip('Meet here: ' + r.meet.name));
     map.fitBounds(L.latLngBounds(all), { padding: [24, 24] });
@@ -909,6 +898,7 @@ function cleanFav(f) {
     const m = f.meet;
     out.meet = { name: strIn(m.name, 80) || 'meeting point', you: numIn(m.you, 0, 1e6) ?? 0, friend: numIn(m.friend, 0, 1e6) ?? 0, together: numIn(m.together, 0, 1e6) ?? 0,
       finishName: strIn(m.finishName, 80) || 'the finish', finish: strIn(m.finish, 10), mode: strIn(m.mode, 10) };
+    if (m.where) out.meet.where = strIn(m.where, 90);
   }
   return out;
 }
@@ -984,7 +974,7 @@ function renderResults() {
         : Math.abs(back - pk.approach) > 300 ? ` + ${fmtKm(pk.approach)} km ${pk.scenic ? 'scenic ' : ''}there, ${fmtKm(back)} km back` : ` + ${fmtKm(pk.approach)} km each way`;
       if (pk.traced === false) meta += ' · approximate lap';
     }
-    if (r.meet) meta += ` · meet at ${esc(r.meet.name)} · you ${fmtKm(r.meet.you)} km, friend ${fmtKm(r.meet.friend)} km, ${fmtKm(r.meet.together)} km together to ${esc(r.meet.finishName || 'the finish')}`;
+    if (r.meet) meta += r.meet.where ? ` · meet ${esc(r.meet.where)} · getting there: you ${fmtKm(r.meet.you)} km, friend ${fmtKm(r.meet.friend)} km` : ` · meet at ${esc(r.meet.name)} · you ${fmtKm(r.meet.you)} km, friend ${fmtKm(r.meet.friend)} km, ${fmtKm(r.meet.together)} km together to ${esc(r.meet.finishName || 'the finish')}`;
     if (r.source === 'strava') meta += ' · from Strava';
     if (favView && r.saved && r.source !== 'strava') meta += ` · saved ${new Date(r.saved).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}`;
     return `<div class="card${i === state.sel ? ' sel' : ''}" data-i="${i}">
@@ -1044,8 +1034,8 @@ function download(text, filename, mime) {
   document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
 function gpx(i, who) {
-  const r0 = list()[i], friend = who === 'friend' && r0.legs;
-  const r = friend ? { ...r0, coords: r0.legs.friend.concat(r0.legs.together.slice(1)) } : r0, name = (r0.name || routeName(r0)) + (friend ? ' (friend)' : '');
+  const r0 = list()[i], friend = who === 'friend' && r0.legs, mine = !friend && r0.legs && r0.meet && r0.meet.where;
+  const r = friend ? { ...r0, coords: r0.legs.friend.concat(r0.legs.together.slice(1)) } : mine ? { ...r0, coords: r0.legs.you.concat(r0.legs.together.slice(1)) } : r0, name = (r0.name || routeName(r0)) + (friend ? ' (friend)' : '');
   const pts = r.coords.map(c => `<trkpt lat="${(+c[1]).toFixed(6)}" lon="${(+c[0]).toFixed(6)}">${c[2] != null ? `<ele>${(+c[2]).toFixed(1)}</ele>` : ''}</trkpt>`).join('\n');
   let wpts = '';
   if (r0.workout && r0.workout.on && !friend) wkSections(r0.workout).filter(x => x.kind === 'effort').forEach(sct => {
@@ -1211,7 +1201,7 @@ function describeRoute(r) {
   if (r.off != null) bits.push(`${pct(r.off)} on footpaths`, `${pct(r.main)} on main roads`);
   bits.push(`${(r.turns / km).toFixed(1)} turns per km`, `${pct(r.overlap)} repeated ground`, `${Math.round((r.zig || 0) * km)} sharp turn-backs`);
   if (r.via && r.via.length) bits.push('goes via ' + r.via.join(', '));
-  if (r.meet) bits.push(`meet-up at ${r.meet.name}: runner ${fmtKm(r.meet.you)} km, friend ${fmtKm(r.meet.friend)} km, ${fmtKm(r.meet.together)} km together to ${r.meet.finishName || 'the finish'}`);
+  if (r.meet) bits.push(r.meet.where ? `meet-up ${r.meet.where}: runner ${fmtKm(r.meet.you)} km and friend ${fmtKm(r.meet.friend)} km to get there, then ${fmtKm(r.meet.together)} km together from there` : `meet-up at ${r.meet.name}: runner ${fmtKm(r.meet.you)} km, friend ${fmtKm(r.meet.friend)} km, ${fmtKm(r.meet.together)} km together to ${r.meet.finishName || 'the finish'}`);
   if (r.park) bits.push(`${r.park.laps} laps of ${r.park.name} (${fmtKm(r.park.lap)} km each) plus ${fmtKm(r.park.approach)} km ${r.park.finish ? 'there' : 'each way'}`);
   return bits.join('; ');
 }
@@ -1332,13 +1322,13 @@ async function go(adjusting) {
       if (!routes.length) throw new Error(failed[0] || 'Could not route laps of nearby parks.');
     } else if (state.shape === 'meet') {
       if (!state.friend) throw new Error("Set your friend's start first (postcode or tap the map).");
-      const { spots, gap } = meetSpots(3);
-      if (gap * 1.3 > target * 1.1) setStatus(`Your starts are about ${fmtKm(gap * 1.3)} km apart on foot, so the split will run over ${state.dist} km each…`);
-      if (state.meetEnd === 'custom' && !state.meetFinish) throw new Error('Set where you finish (postcode or tap the map), or pick My start.');
       if (state.meetMode === 'tap' && !state.meetAt) throw new Error('Tap the map where you want to meet.');
-      const use = state.meetAt ? [{ ...state.meetAt }] : state.meetMode === 'park' ? parksBetween(3) : spots;
-      if (!use.length) throw new Error('No parks or paths between you. Try Halfway or tap the map.');
-      if (!state.meetAt) setStatus(`Planning meet-ups at ${use.map(x => x.name).join(', ')}…`);
+      setStatus('Looking for green spots between you…');
+      await greenData();
+      checkAbort();
+      const use = state.meetAt ? [{ ...state.meetAt }] : meetSpotsCached().slice(0, 3);
+      if (!use.length) throw new Error('No green spots between you with a good run from them. Tap the map to pick a spot.');
+      setStatus(`Planning runs from ${use.map(x => x.name).join(', ')}…`);
       const res = await Promise.allSettled(use.map(meetCandidate));
       routes = res.filter(x => x.status === 'fulfilled' && x.value).map(x => x.value);
       if (!routes.length) { const e = res.find(x => x.status === 'rejected'); throw e ? e.reason : new Error('Could not plan a meet-up.'); }
