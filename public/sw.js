@@ -1,10 +1,10 @@
 // Waymark Run Co. service worker
 // - The page itself: network first, so new versions show straight away; saved copy if offline.
-// - Map library and fonts: saved after first use, so the app opens fast.
-// - Routing, search, Claude and map tiles: always live, never stored.
-const VERSION = 'waymark-v2';
-const SHELL = ['/', '/index.html', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/apple-touch-icon.png'];
-const STATIC_HOSTS = ['cdnjs.cloudflare.com', 'fonts.googleapis.com', 'fonts.gstatic.com'];
+// - Fonts: saved after first use, so the app opens fast.
+// - Routing, search, Claude (/api/...) and map tiles: always live, never stored.
+const VERSION = 'waymark-v3';
+const SHELL = ['/', '/index.html', '/app.js', '/vendor/leaflet/leaflet.js', '/vendor/leaflet/leaflet.css', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/apple-touch-icon.png'];
+const STATIC_HOSTS = ['fonts.googleapis.com', 'fonts.gstatic.com'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -18,6 +18,7 @@ self.addEventListener('fetch', e => {
   const req = e.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
+  if (url.origin === location.origin && url.pathname.startsWith('/api/')) return;
 
   if (req.mode === 'navigate' || (url.origin === location.origin && SHELL.includes(url.pathname))) {
     e.respondWith(

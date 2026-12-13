@@ -1,0 +1,13 @@
+{
+  "name": "waymark-run-co",
+  "private": true,
+  "type": "module",
+  "description": "London running route finder. Static site in public/, API proxies in netlify/functions/.",
+  "scripts": {
+    "dev": "netlify dev",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.20.0"
+  }
+}

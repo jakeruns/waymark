@@ -1,6 +1,6 @@
 {
 const $ = s => document.querySelector(s);
-const ORS = 'https://api.heigit.org/openrouteservice';
+const API = '/api'; // Netlify Functions hold the API keys (netlify/functions)
 const LONDON = [51.5072, -0.1276];
 const store = {
   get(k, d) { try { const v = localStorage.getItem('rf_' + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
@@ -26,7 +26,7 @@ const CANDIDATES = 6;
 
 const state = {
   type: store.get('type', 'easy'), shape: store.get('shape', 'loop'), dist: store.get('dist', 10),
-  start: store.get('start', null), greenPref: store.get('green', 'high'), parkEnd: store.get('parkEnd', 'home'), scenic: store.get('scenic', 'on'), friend: store.get('friend', null), meetEnd: store.get('meetEnd', 'me'), meetMode: store.get('meetMode', 'equal'), meetFinish: store.get('meetFinish', null), meetAt: null, avoid: store.get('avoid', []), vias: [], chat: [], workout: store.get('workout', null), tweak: { climb: 0, green: 0, simple: 0 }, bias: null, history: [], finish: null, picking: 'start', results: [], favs: store.get('favs', []), view: 'find', sel: 0
+  start: store.get('start', null), busy: false, greenPref: store.get('green', 'high'), parkEnd: store.get('parkEnd', 'home'), scenic: store.get('scenic', 'on'), friend: store.get('friend', null), meetEnd: store.get('meetEnd', 'me'), meetMode: store.get('meetMode', 'equal'), meetFinish: store.get('meetFinish', null), meetAt: null, avoid: store.get('avoid', []), vias: [], chat: [], workout: store.get('workout', null), tweak: { climb: 0, green: 0, simple: 0 }, bias: null, history: [], finish: null, picking: 'start', results: [], favs: [], view: 'find', sel: 0
 };
 const list = () => state.view === 'favs' ? state.favs : state.results;
 
@@ -201,6 +201,7 @@ function lapPlan(p, outline) { // waypoints just inside the boundary, in order r
     const n = Math.max(8, Math.min(16, Math.round(ringLen(outline) / 250)));
     return { wps: resample(outline, n).map(q => [c[0] + (q[0] - c[0]) * 0.93, c[1] + (q[1] - c[1]) * 0.93]), radius: 120 };
   }
+  if (p.wps && p.wps.length >= 4) return { wps: p.wps, radius: 150 }; // traced from the park's own outline
   const wps = []; for (let k = 0; k < 10; k++) wps.push(destPoint(p.c[1], p.c[0], k * 36, p.r * 0.75));
   return { wps, radius: 200 };
 }
@@ -264,28 +265,25 @@ function fmtTime(sec) { sec = Math.round(sec); const h = Math.floor(sec / 3600),
 const pct = x => x == null || isNaN(x) ? '–' : Math.round(x * 100) + '%';
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-// ---------- ORS ----------
-const cleanKey = s => String(s || '').replace(/["'\s]/g, '');
-function key() { return cleanKey(store.get('key', '')); }
-async function ors(path, body) {
+// ---------- API (keys live on the server) ----------
+const pass = () => String(store.get('pass', '') || '');
+let runCtl = null; // AbortController for the search in progress
+function apiHeaders() { const h = { 'Content-Type': 'application/json' }; if (pass()) h['X-Waymark-Pass'] = pass(); return h; }
+function needPass() { $('#passBox').hidden = false; $('#settings').open = true; renderPass(); return new Error('This Waymark needs a passcode. Enter it in Settings.'); }
+async function api(path, opts, what) { // fetch from our own functions, with friendly errors
   let res;
-  try {
-    res = await fetch(ORS + path, {
-      method: 'POST',
-      headers: { 'Authorization': key(), 'Content-Type': 'application/json', 'Accept': 'application/geo+json, application/json' },
-      body: JSON.stringify(body)
-    });
-  } catch (e) {
-    throw new Error('Could not reach OpenRouteService. Usually this means the key was not accepted (check for a missing character, or that it has activated) or the page is not open in a normal browser.');
-  }
+  try { res = await fetch(API + path, { headers: apiHeaders(), ...opts, signal: runCtl ? runCtl.signal : undefined }); }
+  catch (e) { if (e.name === 'AbortError') throw e; throw new Error(`Could not reach ${what}. Check your connection.`); }
   let data = null; try { data = await res.json(); } catch (e) {}
   if (!res.ok) {
-    const msg = data && data.error ? (data.error.message || data.error) : res.status;
-    const err = new Error(res.status === 403 || res.status === 401 ? 'API key rejected. Check it in Settings.' : res.status === 429 ? 'Hit the API rate limit. Wait a minute and try again.' : 'Routing error: ' + msg);
+    if (res.status === 401 && data && data.error === 'passcode') throw needPass();
+    const msg = data && data.error ? (data.error.message || data.error) : 'error ' + res.status;
+    const err = new Error(res.status === 429 ? `Too many requests to ${what} just now. Wait a minute and try again.` : `${what[0].toUpperCase() + what.slice(1)}: ${msg}`);
     err.status = res.status; throw err;
   }
   return data;
 }
+const ors = (path, body) => api('/ors', { method: 'POST', body: JSON.stringify({ path, body }) }, 'the routing service');
 function octagon(c, r) { const ring = []; for (let k = 0; k <= 8; k++) { const q = destPoint(c[1], c[0], k * 45, r); ring.push([+q[0].toFixed(6), +q[1].toFixed(6)]); } return ring; }
 function baseBody(coords, extra) {
   const options = { avoid_features: ['ferries', 'fords', 'steps'] };
@@ -426,7 +424,7 @@ async function findParks(lat, lng, radius) {
     }
     const wps = bins.filter(Boolean).map(({ p }) => [c[0] + (p[0] - c[0]) * 0.85, c[1] + (p[1] - c[1]) * 0.85]);
     if (wps.length < 4 || parks.some(x => x.name === name)) continue;
-    parks.push({ name, wps, size: Math.hypot(w, h), away: hav([lng, lat], c) });
+    parks.push({ name, wps, c, size: Math.hypot(w, h), away: hav([lng, lat], c) });
   }
   if (!parks.length && !raw.length) throw new Error('Could not find any parks nearby. Try again in a minute, or use a Loop.');
   // nearest first, but favour parks big enough for a proper lap
@@ -476,7 +474,8 @@ async function parkCandidate(p, target, finishAtPark, outline, scenic) {
     try { lapF = (await ors(path, body)).features[0]; }
     catch (e) {
       const m = /coordinate (\d+)/.exec(e.message || '');
-      if (!m || wps.length <= 5) throw new Error(`${p.name}: could not map a lap (${e.message.replace(/^Routing error: /, '')})`);
+      if (e.name === 'AbortError') throw e;
+      if (!m || wps.length <= 5) throw new Error(`${p.name}: could not map a lap (${e.message.replace(/^The routing service: /, '')})`);
       wps.splice(+m[1] % wps.length, 1);
     }
   }
@@ -496,7 +495,8 @@ async function parkCandidate(p, target, finishAtPark, outline, scenic) {
   const ap = far ? await greenLeg(origin, lsP, want > hav(origin, ls) * 1.5 ? want : 0, p.name) : empty;
   let back = empty;
   if (!finishAtPark && far) back = ap.via ? await greenLeg(lsP, origin, 0, p.name) : reverseLeg(ap); // scenic way there, direct way back
-  const laps = Math.max(1, Math.round((target - ap.distance - back.distance) / lap.distance));
+  if (!(lap.distance > 200)) throw new Error(`${p.name}: the lap came out too short to use`);
+  const laps = Math.min(40, Math.max(1, Math.round((target - ap.distance - back.distance) / lap.distance)));
   let coords = ap.coords.slice();
   for (let n = 0; n < laps; n++) coords = coords.concat(lap.coords.slice(1));
   if (!finishAtPark) coords = coords.concat(back.coords.slice(1));
@@ -625,10 +625,10 @@ function wkSections(w) { // the session as distance bands along the route, in me
   push(w.cool, 'easy', 'Cool-down');
   return out;
 }
-function wkText(w) {
-  const bits = [];
+function wkText(w) { // returns HTML: every value is a number or escaped
+  w = cleanWorkout(w); const bits = [];
   if (w.warm) bits.push(`${w.warm} km warm-up`);
-  bits.push(`<b>${w.reps > 1 ? w.reps + ' × ' : ''}${w.rep} km at ${fmtPace(wkPaceSec(w))}</b> (${WK_PACE[w.pace].name})`);
+  bits.push(`<b>${w.reps > 1 ? w.reps + ' × ' : ''}${w.rep} km at ${esc(fmtPace(wkPaceSec(w)))}</b> (${esc(WK_PACE[w.pace].name)})`);
   if (w.reps > 1 && w.rec) bits.push(`${w.rec} km jogs`);
   if (w.cool) bits.push(`${w.cool} km cool-down`);
   return bits.join(' · ');
@@ -830,11 +830,56 @@ function renderFinish() {
   $('#finishTxt').textContent = state.finish ? `Finish set (${state.finish[0].toFixed(4)}, ${state.finish[1].toFixed(4)}). Distance follows the route there.` : 'Finish: picked automatically to match your distance. Or set your own.';
   $('#clearFinish').hidden = !state.finish; drawMarkers();
 }
+const MIN_KM = 5, MAX_KM = 50;
 function setDist(v) {
-  v = Math.min(50, Math.max(3, Math.round((+v || 10) * 10) / 10)); state.dist = v; store.set('dist', v);
+  v = Math.min(MAX_KM, Math.max(MIN_KM, Math.round((+v || 10) * 10) / 10)); state.dist = v; store.set('dist', v);
   $('#dist').value = v; $('#distN').value = v; $('#distOut').textContent = v + ' km';
 }
 // ---------- favourites ----------
+// Saved, imported and shared routes are untrusted data: rebuild each one from known fields and numbers only.
+const numIn = (v, lo, hi) => { const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() ? Number(v) : NaN; return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : null; };
+const strIn = (v, max) => typeof v === 'string' ? v.slice(0, max) : null;
+const shareIn = v => v == null ? null : numIn(v, 0, 1);
+function cleanWorkout(w) {
+  if (!w || typeof w !== 'object') return null;
+  return { warm: numIn(w.warm, 0, 30) ?? 0, reps: Math.round(numIn(w.reps, 1, 20) ?? 1), rep: numIn(w.rep, 0.2, 30) ?? 1,
+    rec: numIn(w.rec, 0, 5) ?? 0, cool: numIn(w.cool, 0, 30) ?? 0, pace: Object.hasOwn(WK_PACE, w.pace) ? w.pace : 'mp', on: w.on === true };
+}
+function cleanFav(f) {
+  if (!f || typeof f !== 'object' || !Array.isArray(f.coords)) return null;
+  const coords = [];
+  for (const c of f.coords.slice(0, 30000)) {
+    if (!Array.isArray(c)) continue;
+    const lng = numIn(c[0], -180, 180), lat = numIn(c[1], -90, 90);
+    if (lng != null && lat != null) coords.push([lng, lat, numIn(c[2], -500, 9000)]);
+  }
+  if (coords.length < 2) return null;
+  const id = (typeof f.id === 'string' || typeof f.id === 'number') && String(f.id).trim() ? String(f.id).slice(0, 60) : 'r' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  const out = {
+    id, coords, name: strIn(f.name, 120) || undefined,
+    distance: numIn(f.distance, 0, 500000) ?? ringLen(coords), ascent: numIn(f.ascent, 0, 50000) ?? 0, descent: numIn(f.descent, 0, 50000) ?? 0,
+    turns: numIn(f.turns, 0, 1e5) ?? 0, main: shareIn(f.main), off: shareIn(f.off), rough: shareIn(f.rough), overlap: shareIn(f.overlap) ?? 0, green: shareIn(f.green),
+    type: Object.hasOwn(TYPES, f.type) ? f.type : 'easy', shape: Object.hasOwn(SHAPES, f.shape) ? f.shape : 'loop',
+    saved: typeof f.saved === 'string' && !isNaN(Date.parse(f.saved)) ? f.saved.slice(0, 40) : undefined,
+    start: Array.isArray(f.start) && numIn(f.start[0], -90, 90) != null && numIn(f.start[1], -180, 180) != null ? [numIn(f.start[0], -90, 90), numIn(f.start[1], -180, 180)] : null,
+    via: Array.isArray(f.via) ? f.via.map(x => strIn(x, 80)).filter(Boolean).slice(0, 20) : undefined,
+    why: Array.isArray(f.why) ? f.why.map(x => strIn(x, 200)).filter(Boolean).slice(0, 20) : undefined,
+    workout: cleanWorkout(f.workout) || undefined, shared: f.shared === true || undefined
+  };
+  if (f.source === 'strava') out.source = 'strava';
+  if (f.park && typeof f.park === 'object') {
+    const k = f.park;
+    out.park = { name: strIn(k.name, 80) || 'Park', lap: numIn(k.lap, 1, 1e5) ?? 1000, laps: Math.round(numIn(k.laps, 1, 100) ?? 1), approach: numIn(k.approach, 0, 1e5) ?? 0,
+      back: k.back == null ? null : numIn(k.back, 0, 1e5), finish: k.finish === true, scenic: k.scenic === true, traced: k.traced !== false };
+  }
+  if (f.meet && typeof f.meet === 'object') {
+    const m = f.meet;
+    out.meet = { name: strIn(m.name, 80) || 'meeting point', you: numIn(m.you, 0, 1e6) ?? 0, friend: numIn(m.friend, 0, 1e6) ?? 0, together: numIn(m.together, 0, 1e6) ?? 0,
+      finishName: strIn(m.finishName, 80) || 'the finish', finish: strIn(m.finish, 10), mode: strIn(m.mode, 10) };
+  }
+  return out;
+}
+const cleanFavs = a => (Array.isArray(a) ? a : []).map(f => { try { return cleanFav(f); } catch (e) { return null; } }).filter(Boolean);
 function saveFavs() {
   try { localStorage.setItem('rf_favs', JSON.stringify(state.favs, (k, v) => k === '_cells' ? undefined : v)); return true; }
   catch (e) { setStatus('Could not save: browser storage is full. Delete or export some favourites.', true); return false; }
@@ -850,10 +895,9 @@ function toggleFav(i) {
   else {
     const f = Object.assign({}, r, {
       coords: r.coords.map(c => [+c[0].toFixed(5), +c[1].toFixed(5), c[2] != null ? Math.round(c[2] * 10) / 10 : null]),
-      name: routeName(r), saved: new Date().toISOString(), start: state.start
+      name: r.name || routeName(r), saved: new Date().toISOString(), start: r.start || state.start, shared: false
     });
-    delete f.roads; delete f.legs;
-    state.favs.unshift(f);
+    state.favs.unshift(cleanFav(f));
     if (saveFavs()) setStatus('Saved to favourites. You can rename it there.'); else state.favs.shift();
   }
   if (state.view === 'favs' && state.sel >= state.favs.length) state.sel = Math.max(0, state.favs.length - 1);
@@ -872,12 +916,13 @@ function importFavs(file) {
   const fr = new FileReader();
   fr.onload = () => {
     try {
-      const d = JSON.parse(fr.result), incoming = (d.favs || []).filter(f => f && f.id && Array.isArray(f.coords));
+      const d = JSON.parse(fr.result), incoming = cleanFavs(d && d.favs);
+      if (!incoming.length) throw new Error('empty');
       let added = 0;
       for (const f of incoming) if (favIdx(f) < 0) { state.favs.push(f); added++; }
       if (saveFavs()) setStatus(`Imported ${added} favourite${added === 1 ? '' : 's'}.`);
       renderViews(); renderResults(); drawRoutes();
-    } catch (e) { setStatus('That file is not a favourites export.', true); }
+    } catch (e) { setStatus('That file is not a Waymark favourites export, or it has no routes in it.', true); }
   };
   fr.readAsText(file);
 }
@@ -886,21 +931,22 @@ function importFavs(file) {
 function renderResults() {
   const easy = parsePace(store.get('pace', '5:45')), L0 = list(), favView = state.view === 'favs';
   if (!L0.length) {
-    $('#results').innerHTML = `<p class="empty">${favView ? 'No saved routes yet. Tap Save on any route, or Import your Strava routes file.' : 'Routes will appear here.'}</p>`;
+    $('#results').innerHTML = `<p class="empty">${favView ? 'No saved routes yet. Tap Save on any route, or Import a Waymark favourites file.' : 'Routes will appear here.'}</p>`;
     $('#profileWrap').hidden = true; renderAdjust(); return;
   }
-  $('#results').innerHTML = L0.map((r, i) => {
+  $('#results').innerHTML = L0.map((r, i) => { try { return card(r, i); } catch (e) { console.error(e); return `<div class="card" data-i="${i}"><p class="why">This route could not be shown.</p><div class="acts"><button type="button" data-fav="${i}">Delete</button></div></div>`; } }).join('');
+  function card(r, i) {
     const t = TYPES[r.type] || TYPES.easy, time = fmtTime(routeTime(r, easy));
     const other = Math.max(0, 1 - (r.main || 0) - (r.off || 0)), saved = favIdx(r) >= 0;
     if (r.green == null) r.green = greenShare(r.coords);
-    const label = r.park ? esc(r.park.name) : (i === 0 ? 'Best match' : 'Option ' + (i + 1));
+    const label = r.shared ? 'Shared route: ' + esc(r.name || routeName(r)) : r.park ? esc(r.park.name) : (i === 0 ? 'Best match' : 'Option ' + (i + 1));
     const head = favView
       ? `<input type="text" class="fname" data-name="${i}" value="${esc(r.name || routeName(r))}" aria-label="Route name">`
       : `<span class="rank">${label}${i === state.sel ? ' <span class="sel-tag">· on map</span>' : ''}</span>`;
     let meta = `${esc(t.name)} · ${esc(SHAPES[r.shape] || '')}`;
     if (r.park) {
       const pk = r.park, back = pk.back == null ? (pk.finish ? 0 : pk.approach) : pk.back;
-      meta += ` · ${pk.laps} × ${fmtKm(pk.lap)} km lap${pk.laps > 1 ? 's' : ''}`;
+      meta += ` · ${Math.round(+pk.laps)} × ${fmtKm(pk.lap)} km lap${pk.laps > 1 ? 's' : ''}`;
       if (pk.approach > 50) meta += pk.finish ? ` + ${fmtKm(pk.approach)} km ${pk.scenic ? 'scenic ' : ''}there, finish at the park`
         : Math.abs(back - pk.approach) > 300 ? ` + ${fmtKm(pk.approach)} km ${pk.scenic ? 'scenic ' : ''}there, ${fmtKm(back)} km back` : ` + ${fmtKm(pk.approach)} km each way`;
       if (pk.traced === false) meta += ' · approximate lap';
@@ -920,16 +966,17 @@ function renderResults() {
       <div><span class="key"><b style="background:#2e9e6a"></b>Paths & parks</span><span class="key"><b style="background:#a7b3c4"></b>Streets</span><span class="key"><b style="background:#d64550"></b>Main roads</span></div>`}
       ${r.workout && r.workout.on ? `<p class="wk">${wkText(r.workout)}</p>` : ''}
       <p class="why">${esc((r.why || []).join(' · ') || 'Balanced route')}</p>
-      <div class="acts"><button type="button" class="primary" data-gpx="${i}">${r.legs ? 'Your GPX' : 'Download GPX'}</button>${r.legs ? `<button type="button" data-fgpx="${i}">Friend's GPX</button>` : ''}${favView
+      <div class="acts"><button type="button" class="primary" data-gpx="${i}">${r.legs ? 'Your GPX' : 'Download GPX'}</button>${r.legs ? `<button type="button" data-fgpx="${i}">Friend's GPX</button>` : ''}<button type="button" data-share="${i}">Share</button>${favView
         ? `<button type="button" data-fav="${i}">Delete</button>`
         : `<button type="button" data-fav="${i}" class="${saved ? 'btn-on' : ''}" aria-pressed="${saved}">${saved ? '★ Saved' : '☆ Save'}</button>`}</div>
     </div>`;
-  }).join('');
+  }
   const R0 = $('#results');
   R0.querySelectorAll('.card').forEach(c => c.onclick = e => { if (!e.target.closest('button,input')) select(+c.dataset.i); });
   R0.querySelectorAll('[data-gpx]').forEach(b => b.onclick = () => gpx(+b.dataset.gpx));
   R0.querySelectorAll('[data-fgpx]').forEach(b => b.onclick = () => gpx(+b.dataset.fgpx, 'friend'));
   R0.querySelectorAll('[data-fav]').forEach(b => b.onclick = () => toggleFav(+b.dataset.fav));
+  R0.querySelectorAll('[data-share]').forEach(b => b.onclick = () => shareRoute(+b.dataset.share));
   R0.querySelectorAll('[data-name]').forEach(inp => inp.onchange = () => { state.favs[+inp.dataset.name].name = inp.value.trim() || routeName(state.favs[+inp.dataset.name]); saveFavs(); });
   $('#profileWrap').hidden = false;
   drawProfile(); renderAdjust();
@@ -976,6 +1023,65 @@ function gpx(i, who) {
   download(xml, name.replace(/[^\w.-]+/g, '-').replace(/-+/g, '-') + '.gpx', 'application/gpx+xml');
 }
 
+// ---------- share links: the route travels in the link itself, nothing is stored on a server ----------
+function encodePoly(pts, dims) { // Google polyline algorithm, n values per point
+  let out = ''; const prev = new Array(dims).fill(0);
+  const enc = v => { v = v < 0 ? ~(v << 1) : v << 1; let t = ''; while (v >= 0x20) { t += String.fromCharCode((0x20 | (v & 0x1f)) + 63); v >>= 5; } return t + String.fromCharCode(v + 63); };
+  for (const q of pts) for (let d = 0; d < dims; d++) { const v = Math.round(q[d]); out += enc(v - prev[d]); prev[d] = v; }
+  return out;
+}
+function decodePoly(str, dims) {
+  const out = [], prev = new Array(dims).fill(0); let i = 0, cur = [];
+  while (i < str.length && out.length < 30000) {
+    let shift = 0, res = 0, b;
+    do { b = str.charCodeAt(i++) - 63; res |= (b & 0x1f) << shift; shift += 5; } while (b >= 0x20 && i < str.length && shift < 35);
+    const d = cur.length; prev[d] += (res & 1) ? ~(res >> 1) : (res >> 1); cur.push(prev[d]);
+    if (cur.length === dims) { out.push(cur); cur = []; }
+  }
+  return out;
+}
+function simplify(c, tol) { // Douglas-Peucker, keeps the shape within tol metres
+  if (c.length < 3) return c.slice();
+  const keep = new Uint8Array(c.length); keep[0] = keep[c.length - 1] = 1; const stack = [[0, c.length - 1]];
+  while (stack.length) {
+    const [a, b] = stack.pop(); let md = 0, mi = -1;
+    for (let i = a + 1; i < b; i++) { const d = segDist(c[i], c[a], c[b]); if (d > md) { md = d; mi = i; } }
+    if (md > tol) { keep[mi] = 1; stack.push([a, mi], [mi, b]); }
+  }
+  return c.filter((_, i) => keep[i]);
+}
+function shareLink(r) {
+  const pts = simplify(r.coords, 4), z = pts.every(c => c[2] != null);
+  const p = new URLSearchParams({ v: '1', n: (r.name || routeName(r)).slice(0, 80), t: r.type || 'easy', s: r.shape || 'loop',
+    d: Math.round(r.distance), a: Math.round(r.ascent || 0), e: Math.round(r.descent || 0), z: z ? '1' : '0',
+    p: encodePoly(pts.map(c => z ? [c[1] * 1e5, c[0] * 1e5, c[2]] : [c[1] * 1e5, c[0] * 1e5]), z ? 3 : 2) });
+  if (r.green != null) p.set('g', Math.round(r.green * 100));
+  if (r.workout && r.workout.on) { const w = r.workout; p.set('w', [w.warm, w.reps, w.rep, w.rec, w.cool, w.pace].join(',')); }
+  return location.origin + location.pathname + '#' + p.toString();
+}
+async function shareRoute(i) {
+  const r = list()[i]; if (!r) return;
+  const url = shareLink(r), title = r.name || routeName(r);
+  try {
+    if (navigator.share) { await navigator.share({ title: 'Waymark: ' + title, url }); return; }
+    await navigator.clipboard.writeText(url); setStatus('Link copied. Anyone with it can see this route.');
+  } catch (e) { if (e.name !== 'AbortError') window.prompt('Copy this link:', url); }
+}
+function routeFromLink(hash) {
+  const p = new URLSearchParams(hash.replace(/^#/, ''));
+  if (p.get('v') !== '1' || !p.get('p')) return null;
+  const z = p.get('z') === '1', raw = decodePoly(p.get('p'), z ? 3 : 2);
+  const w = (p.get('w') || '').split(',');
+  const r = cleanFav({
+    id: 'shared-' + Date.now().toString(36), name: p.get('n'), type: p.get('t'), shape: p.get('s'), shared: true,
+    distance: p.get('d'), ascent: p.get('a'), descent: p.get('e'), green: p.get('g') == null ? null : +p.get('g') / 100,
+    coords: raw.map(q => [q[1] / 1e5, q[0] / 1e5, z ? q[2] : null]),
+    workout: w.length === 6 ? { warm: w[0], reps: w[1], rep: w[2], rec: w[3], cool: w[4], pace: w[5], on: true } : null
+  });
+  if (r) r.start = [r.coords[0][1], r.coords[0][0]];
+  return r;
+}
+
 // ---------- adjusting a route ----------
 function snapshot() { return { results: state.results, sel: state.sel, dist: state.dist, avoid: state.avoid.slice(), vias: state.vias.slice(), tweak: { ...state.tweak }, workout: state.workout ? { ...state.workout } : null, chat: state.chat.slice() }; }
 function pushHistory() { state.history.push(snapshot()); if (state.history.length > 15) state.history.shift(); }
@@ -983,10 +1089,10 @@ function saveAvoid() { store.set('avoid', state.avoid); renderAvoid(); drawMarke
 function renderAvoid() {
   $('#avoidBox').hidden = !state.avoid.length;
   $('#avoidList').innerHTML = state.avoid.map((a, i) => `<button type="button" class="chip-x" data-a="${i}">${esc(a.label)}<b aria-label="remove">✕</b></button>`).join('');
-  $('#avoidList').querySelectorAll('[data-a]').forEach(b => b.onclick = () => { state.avoid.splice(+b.dataset.a, 1); saveAvoid(); setStatus('Removed. Press Find routes or adjust to re-plan.'); });
+  $('#avoidList').querySelectorAll('[data-a]').forEach(b => b.onclick = () => { if (isBusy()) return; state.avoid.splice(+b.dataset.a, 1); saveAvoid(); setStatus('Removed. Press Find routes or adjust to re-plan.'); });
 }
 function renderAdjust() {
-  const r = state.view === 'find' ? state.results[state.sel] : null;
+  const r = state.view === 'find' && state.results[state.sel] && !state.results[state.sel].shared ? state.results[state.sel] : null;
   $('#adjust').hidden = !r; $('#undo').disabled = !state.history.length; $('#undo2').hidden = !!r || !state.history.length;
   if (!r) return;
   const by = {}; (r.roads || []).forEach(x => { by[x.name] = by[x.name] || { name: x.name, dist: 0, pts: [] }; by[x.name].dist += x.dist; by[x.name].pts.push(x.pts); });
@@ -1018,15 +1124,17 @@ function avoidRoad(x) {
 function renderVias() {
   $('#viaBox').hidden = !state.vias.length;
   $('#viaList').innerHTML = state.vias.map((v, i) => `<button type="button" class="chip-x" data-v="${i}">${esc(v.name)}<b aria-label="remove">✕</b></button>`).join('');
-  $('#viaList').querySelectorAll('[data-v]').forEach(b => b.onclick = () => { pushHistory(); state.vias.splice(+b.dataset.v, 1); renderVias(); drawMarkers(); adjust('Removed that point', 40); });
+  $('#viaList').querySelectorAll('[data-v]').forEach(b => b.onclick = () => { if (isBusy()) return; pushHistory(); state.vias.splice(+b.dataset.v, 1); renderVias(); drawMarkers(); adjust('Removed that point', 40); });
 }
 function addVia(v) {
+  if (isBusy()) return;
   pushHistory();
-  if (state.shape !== 'loop' && !(state.shape === 'oneway' && state.finish)) { state.shape = 'loop'; store.set('shape', 'loop'); renderShapes(); }
+  let note = '';
+  if (state.shape !== 'loop' && !(state.shape === 'oneway' && state.finish)) { note = ` (switched to a Loop, since ${SHAPES[state.shape]} can't pass extra points)`; state.shape = 'loop'; store.set('shape', 'loop'); renderShapes(); }
   state.vias.push(v); renderVias(); drawMarkers();
-  adjust(`Re-planned to pass ${v.name}`, 30);
+  adjust(`Re-planned to pass ${v.name}${note}`, 30);
 }
-function addAvoid(a, msg) { pushHistory(); state.avoid.push(a); saveAvoid(); adjust(msg, 45); }
+function addAvoid(a, msg) { if (isBusy()) return; pushHistory(); state.avoid.push(a); saveAvoid(); adjust(msg, 45); }
 async function adjust(msg, stay) {
   const r = state.results[state.sel];
   state.bias = r ? { cells: cells(r.coords), w: stay } : null;
@@ -1034,23 +1142,25 @@ async function adjust(msg, stay) {
   state.bias = null;
 }
 function tweak(t) {
-  pushHistory();
+  if (isBusy()) return;
   const step = state.dist < 15 ? 2 : 5;
+  if (t === 'shorter' && state.dist <= MIN_KM) { setStatus(`${MIN_KM} km is the shortest Waymark plans.`, true); return; }
+  pushHistory();
   if (t === 'longer') { setDist(state.dist + step); fitWorkout(); adjust(`Making it about ${step} km longer`, 50); }
   if (t === 'shorter') { setDist(state.dist - step); fitWorkout(); adjust(`Making it about ${step} km shorter`, 50); }
   if (t === 'greener') { state.tweak.green += 60; adjust('Favouring parks and paths more', 20); }
   if (t === 'flatter') { state.tweak.climb += 4; adjust('Favouring flatter options', 20); }
 }
 function undo() {
+  if (isBusy()) return;
   const h = state.history.pop(); if (!h) return;
   Object.assign(state, { results: h.results, sel: h.sel, avoid: h.avoid, vias: h.vias, tweak: h.tweak, view: 'find', workout: h.workout, chat: h.chat || state.chat }); store.set('workout', h.workout); renderVias(); renderWorkout(); renderChat();
   setDist(h.dist); saveAvoid(); renderViews(); renderResults(); drawRoutes(); setStatus('Undone.');
 }
 
 // ---------- Ask Claude ----------
-const CLAUDE_MODELS = { 'claude-haiku-5-5': 'Haiku · fast', 'claude-sonnet-5-5': 'Sonnet · smarter' };
-const ckey = () => cleanKey(store.get('ckey', ''));
-const cmodel = () => CLAUDE_MODELS[store.get('cmodel', '')] ? store.get('cmodel') : 'claude-haiku-5-5';
+const CLAUDE_MODELS = { haiku: 'Haiku · fast', sonnet: 'Sonnet · smarter' };
+const cmodel = () => CLAUDE_MODELS[store.get('cmodel', '')] ? store.get('cmodel') : 'haiku';
 const compass = (from, to) => ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round(((deg(Math.atan2((to[0] - from[0]) * Math.cos(rad(from[1])), to[1] - from[1])) + 360) % 360) / 45) % 8];
 function placeCatalogue() { // every park and canal/river stretch Claude may add, with distance and direction from the start
   const o = [state.start[1], state.start[0]], out = [];
@@ -1094,71 +1204,13 @@ function routeBrief() {
   L.push('Places that can be added (name | type | distance and direction from start):\n' + placeCatalogue().slice(0, 30).map(x => `${x.name} | ${x.kind} | ${fmtKm(x.away)} km ${x.dir}`).join('\n'));
   return L.join('\n');
 }
-const CLAUDE_SYSTEM = `You help a runner in London adjust a running route in the Waymark Run Co. route planner. You cannot draw paths yourself. You change the route only through the update_route tool, and the planner then re-plans it with a routing service.
-Rules:
-- Add or remove places only by their exact names from the "Places that can be added" list or the "Must pass" list. Avoid roads only by exact names from the "Named roads" list.
-- If the runner says the route is convoluted, zigzags, doubles back or feels unnatural, set simpler to true, and consider removing must-pass places that sit in awkward directions.
-- Keep distance_km unchanged unless the runner asks about distance. "A bit longer" means about 10-15%.
-- Workouts: set "workout" to create or change a session (warm-up, reps, rep length, recovery jog, cool-down, effort pace). Its total becomes the run distance, so do not also set distance_km. Effort paces: mp = marathon, thr = threshold/tempo, k10 = 10K, k5 = 5K. Typical: marathon-pace work 2-3 km reps or one long block; tempo one 5-8 km block; intervals 5-8 × 1 km with 0.4 km jogs. Warm-up and cool-down usually 1.5-3 km. If the runner wants the hard parts flatter or with fewer turns, set flatter or simpler. Set clear_workout to go back to a steady run.
-- Only use shape "parks" for laps of a park and "outback" for there-and-back runs.
-- If the request needs something the tools cannot do (for example a specific street not on the list, or traffic and crowd data), set action to "none" and say so briefly, suggesting the nearest thing you can do.
-- reply: one or two short, friendly sentences in British English, in km. Say what you changed and why. No lists.`;
-const CLAUDE_TOOL = {
-  name: 'update_route',
-  description: 'Apply changes to the runner\'s route settings, then the planner re-plans. Leave fields out when they should not change.',
-  input_schema: {
-    type: 'object',
-    properties: {
-      action: { type: 'string', enum: ['replan', 'none'], description: 'replan to apply changes; none to only reply' },
-      reply: { type: 'string', description: 'One or two sentences to show the runner' },
-      distance_km: { type: 'number', description: 'New target distance, 5 to 50' },
-      run_type: { type: 'string', enum: Object.keys(TYPES) },
-      shape: { type: 'string', enum: Object.keys(SHAPES) },
-      add_places: { type: 'array', items: { type: 'string' }, description: 'Exact names from the places list to pass through' },
-      remove_places: { type: 'array', items: { type: 'string' }, description: 'Exact names from the Must pass list to drop' },
-      clear_places: { type: 'boolean' },
-      avoid_roads: { type: 'array', items: { type: 'string' }, description: 'Exact names from the Named roads list' },
-      clear_avoids: { type: 'boolean' },
-      greener: { type: 'boolean', description: 'Favour parks, canals and river paths more' },
-      flatter: { type: 'boolean', description: 'Favour less climbing' },
-      simpler: { type: 'boolean', description: 'Favour fewer turns, fewer detours and no doubling back' },
-      keep_close: { type: 'boolean', description: 'false if the runner wants something quite different from the current route' },
-      workout: {
-        type: 'object', description: 'Create or change a workout session; its total sets the distance',
-        properties: {
-          warmup_km: { type: 'number' }, reps: { type: 'integer' }, rep_km: { type: 'number' },
-          recovery_km: { type: 'number' }, cooldown_km: { type: 'number' }, effort: { type: 'string', enum: Object.keys(WK_PACE) }
-        }
-      },
-      clear_workout: { type: 'boolean' }
-    },
-    required: ['action', 'reply']
-  }
-};
-async function claude(body) {
-  let res;
-  try {
-    res = await fetch('https://api.anthropic.com/v1/messages', {
-      method: 'POST',
-      headers: { 'x-api-key': ckey(), 'anthropic-version': '2023-06-01', 'content-type': 'application/json', 'anthropic-dangerous-direct-browser-access': 'true' },
-      body: JSON.stringify(body)
-    });
-  } catch (e) { throw new Error('Could not reach Claude. Check your connection.'); }
-  let data = null; try { data = await res.json(); } catch (e) {}
-  if (!res.ok) {
-    const msg = data && data.error && data.error.message || ('error ' + res.status);
-    if (res.status === 401) throw new Error('Claude API key was not accepted. Check it in Settings.');
-    if (res.status === 429) throw new Error('Claude rate limit reached. Wait a moment and try again.');
-    if (res.status === 529 || res.status === 503) throw new Error('Claude is busy right now. Try again in a minute.');
-    if (res.status === 404 || /model/i.test(msg)) throw new Error('Claude model not available on your account (' + msg + '). Try the other model in Settings.');
-    throw new Error('Claude: ' + msg);
-  }
-  return data;
-}
+// The system prompt and the update_route tool live in netlify/functions/claude.mjs.
+const claude = messages => api('/claude', { method: 'POST', body: JSON.stringify({ model: cmodel(), messages }) }, 'Claude');
 function renderChat() {
   $('#chat').innerHTML = state.chat.map(m => `<div class="msg ${m.role === 'user' ? 'me' : m.err ? 'ai err' : 'ai'}">${esc(m.text)}${m.note ? `<small>${esc(m.note)}</small>` : ''}</div>`).join('');
 }
 async function applyClaude(e) {
+  if (state.busy) return { missing: [], replanned: false, busy: true };
   pushHistory(); let changed = false; const missing = [];
   if (e.run_type && TYPES[e.run_type] && e.run_type !== state.type) { state.type = e.run_type; store.set('type', e.run_type); renderTypes(); changed = true; }
   if (e.shape && SHAPES[e.shape] && e.shape !== state.shape) { state.shape = e.shape; store.set('shape', e.shape); renderShapes(); changed = true; }
@@ -1186,48 +1238,42 @@ async function applyClaude(e) {
   return { missing, replanned: true };
 }
 async function ask(text) {
-  if (!ckey()) { $('#settings').open = true; setStatus('Add your Claude API key in Settings to use Ask Claude.', true); return; }
+  if (isBusy()) return;
   if (!state.start) { setStatus('Set a start point first.', true); return; }
   const btn = $('#askBtn'); btn.disabled = true; btn.textContent = '…';
   state.chat.push({ role: 'user', text }); renderChat();
   try {
     const history = state.chat.slice(0, -1).filter(m => !m.err).slice(-6).map(m => ({ role: m.role, content: m.text }));
     while (history.length && history[0].role !== 'user') history.shift();
-    const data = await claude({
-      model: cmodel(), max_tokens: 700, system: CLAUDE_SYSTEM, tools: [CLAUDE_TOOL], tool_choice: { type: 'tool', name: 'update_route' },
-      messages: [...history, { role: 'user', content: `${routeBrief()}\n\nRunner's request: ${text}` }]
-    });
-    const call = (data.content || []).find(c => c.type === 'tool_use');
-    if (!call) throw new Error('Claude did not suggest a change. Try rephrasing.');
-    const e = call.input || {};
+    const data = await claude([...history, { role: 'user', content: `${routeBrief()}\n\nRunner's request: ${text}` }]);
+    const e = (data && data.input) || {};
     const msg = { role: 'assistant', text: e.reply || 'Done.' };
     state.chat.push(msg); renderChat();
     const out = await applyClaude(e);
-    if (out.missing.length) msg.note = `Couldn't find: ${out.missing.join(', ')}`;
+    if (out.busy) msg.note = 'A search was already running, so nothing changed. Try again when it finishes.';
+    else if (out.missing.length) msg.note = `Couldn't find: ${out.missing.join(', ')}`;
     else if (!out.replanned && e.action !== 'none') msg.note = 'Nothing needed changing.';
     renderChat();
   } catch (err) {
     state.chat.push({ role: 'assistant', text: err.message, err: true }); renderChat();
   } finally { btn.disabled = false; btn.textContent = 'Send'; }
 }
-async function testClaude() {
-  store.set('ckey', cleanKey($('#ckey').value)); renderCkey();
-  if (!ckey()) { setStatus('Paste your Claude API key first.', true); return; }
-  setStatus('Testing Claude…');
-  try { await claude({ model: cmodel(), max_tokens: 5, messages: [{ role: 'user', content: 'Say OK' }] }); setStatus(`Claude works (${CLAUDE_MODELS[cmodel()]}).`); }
-  catch (e) { setStatus(e.message, true); }
-}
-function renderCkey() {
-  $('#ckeyState').textContent = ckey() ? `Claude key saved (…${ckey().slice(-6)})` : 'No Claude key saved. Get one at console.anthropic.com.';
-  renderSeg($('#cmodels'), CLAUDE_MODELS, cmodel(), k => { store.set('cmodel', k); renderCkey(); });
-}
+function renderModels() { renderSeg($('#cmodels'), CLAUDE_MODELS, cmodel(), k => { store.set('cmodel', k); renderModels(); }); }
+function renderPass() { $('#passState').textContent = $('#passBox').hidden ? '' : pass() ? 'Passcode saved in this browser.' : 'No passcode saved yet.'; }
 
 // main action
+function isBusy() { if (state.busy) setStatus('Still planning. Wait for it to finish, or press Cancel.', true); return state.busy; }
+function setBusy(on, adjusting) {
+  state.busy = on; const btn = $('#go');
+  btn.disabled = on; btn.textContent = on ? (adjusting ? 'Adjusting…' : 'Finding routes…') : 'Find routes';
+  $('#cancel').hidden = !on; $('#reset').hidden = on;
+  document.querySelectorAll('#adjust button, #viaBox button, #avoidBox button, #askBtn, #undo2').forEach(b => b.disabled = on);
+}
+const checkAbort = () => { if (runCtl && runCtl.signal.aborted) throw new DOMException('Cancelled', 'AbortError'); };
 async function go(adjusting) {
-  if (!key()) { $('#settings').open = true; setStatus('Add your OpenRouteService API key in Settings first.', true); return; }
-  if (!state.start) { setStatus('Set a start point first.', true); return; }
-  const btn = $('#go'); btn.disabled = true; btn.textContent = adjusting ? 'Adjusting…' : 'Finding routes…';
-  document.querySelectorAll('#tweaks button, #roads button, #viaOpts button').forEach(b => b.disabled = true);
+  if (isBusy()) return false;
+  if (!state.start) { setStatus('Set a start point first.', true); return false; }
+  runCtl = new AbortController(); setBusy(true, adjusting);
   if (!adjusting) state.tweak = { climb: 0, green: 0, simple: 0 };
   const target = state.dist * 1000;
   try {
@@ -1237,8 +1283,9 @@ async function go(adjusting) {
       const radius = long ? Math.min(9000, target * 0.35) : Math.min(3000, Math.max(1500, target * 0.25));
       setStatus('Finding parks near your start…');
       let parks = anchorParks(state.start, radius, long).slice(0, 4), outlines = [];
-      if (!parks.length) { parks = (await findParks(state.start[0], state.start[1], radius)).slice(0, 4).map(x => ({ ...x, c: x.wps[0], r: x.size / 2 })); }
+      if (!parks.length) { parks = (await findParks(state.start[0], state.start[1], radius)).slice(0, 4).map(x => ({ ...x, r: x.size / 2 })); }
       for (const p of parks) { // one at a time: the outline service allows one request per second
+        checkAbort();
         setStatus(`Tracing the outline of ${p.name}…`);
         const cached = store.get('outline_' + p.name, null);
         outlines.push(KNOWN_LAPS[p.name] ? null : await parkOutline(p));
@@ -1279,6 +1326,7 @@ async function go(adjusting) {
       routes = res.filter(x => x.status === 'fulfilled' && x.value).map(x => x.value);
       if (!routes.length) { const e = res.find(x => x.status === 'rejected'); throw e ? e.reason : new Error('No routes found'); }
     }
+    checkAbort();
     const stamp = Date.now().toString(36);
     routes.forEach((r, i) => { score(r, target); r.type = state.type; r.shape = state.shape; r.id = stamp + '-' + i; if (wkOn()) r.workout = { ...state.workout }; });
     routes.sort((a, b) => a.penalty - b.penalty);
@@ -1287,14 +1335,19 @@ async function go(adjusting) {
     setStatus(adjusting ? `${adjusting}. Undo to go back.` : `Found ${state.results.length} route${state.results.length > 1 ? 's' : ''}. Tap a card to see it on the map${state.shape === 'parks' ? '' : '. Press again for different options'}.`);
     renderViews(); renderResults(); drawRoutes();
   } catch (e) {
-    setStatus(e.message || 'Something went wrong.', true);
-    if (adjusting && state.history.length) { const h = state.history.pop(); state.avoid = h.avoid; state.vias = h.vias; state.tweak = h.tweak; setDist(h.dist); saveAvoid(); renderVias(); }
+    const cancelled = e.name === 'AbortError' || (runCtl && runCtl.signal.aborted);
+    setStatus(cancelled ? (adjusting ? 'Cancelled. Your route is unchanged.' : 'Cancelled.') : e.message || 'Something went wrong.', !cancelled);
+    if (adjusting && state.history.length) { // put back what the adjustment changed
+      const h = state.history.pop(); state.avoid = h.avoid; state.vias = h.vias; state.tweak = h.tweak; setDist(h.dist);
+      state.workout = h.workout; store.set('workout', h.workout); renderWorkout(); saveAvoid(); renderVias();
+    }
   }
-  finally { btn.disabled = false; btn.textContent = 'Find routes'; document.querySelectorAll('#tweaks button').forEach(b => b.disabled = false); renderAdjust(); }
+  finally { runCtl = null; setBusy(false); renderAdjust(); }
+  return true;
 }
 
 // geocode: UK postcodes via postcodes.io, places via OpenStreetMap Nominatim (no key needed), ORS as a last resort
-async function getJSON(u) { const r = await fetch(u); if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }
+async function getJSON(u) { const r = await fetch(u, { signal: runCtl ? runCtl.signal : undefined }); if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }
 async function search(q, set) {
   set = set || setStart;
   setStatus('Searching…');
@@ -1315,35 +1368,23 @@ async function search(q, set) {
     if (d[0]) { set([+d[0].lat, +d[0].lon], d[0].display_name.split(',').slice(0, 2).join(',')); return; }
   } catch (e) { /* try ORS */ }
   try {
-    if (!key()) throw new Error('no key');
-    const u = `https://api.heigit.org/pelias/v1/search?api_key=${encodeURIComponent(key())}&text=${encodeURIComponent(q)}&boundary.country=GB&focus.point.lat=${LONDON[0]}&focus.point.lon=${LONDON[1]}&size=1`;
-    const d = await getJSON(u); const f = d.features && d.features[0];
+    const d = await api('/geocode?text=' + encodeURIComponent(q), { method: 'GET' }, 'place search'); const f = d.features && d.features[0];
     if (f) { set([f.geometry.coordinates[1], f.geometry.coordinates[0]], f.properties.label || q); return; }
   } catch (e) {}
   setStatus('No match found. Try a full postcode (e.g. SW11 1AA) or tap the map.', true);
 }
 
-// key test: one tiny walking route in central London
-async function testKey() {
-  saveKeyInput();
-  if (!key()) { setStatus('Paste your API key first.', true); return; }
-  setStatus('Testing key…');
-  try {
-    await ors('/v2/directions/foot-walking/geojson', { coordinates: [[-0.1276, 51.5072], [-0.1246, 51.5007]] });
-    setStatus('Key works. Routing is connected.');
-  } catch (e) { setStatus(e.message, true); }
-}
-
 // wire up
-$('#key').value = key();
+localStorage.removeItem('rf_key'); localStorage.removeItem('rf_ckey'); // keys now live on the server
 $('#pace').value = store.get('pace', '5:45');
-$('#settings').open = !key();
-function saveKeyInput() { store.set('key', cleanKey($('#key').value)); renderKeyState(); }
-function renderKeyState() { $('#keyState').textContent = key() ? `Key saved in this browser (…${key().slice(-6)})` : 'No key saved in this browser yet'; }
-$('#saveKey').onclick = () => { saveKeyInput(); setStatus(key() ? 'API key saved. Tap Test key to check it.' : 'API key cleared.'); };
-$('#testKey').onclick = testKey;
-renderKeyState();
-$('#pace').onchange = () => { store.set('pace', $('#pace').value.trim()); if (list().length) renderResults(); };
+$('#passBox').hidden = !pass(); renderPass();
+$('#passForm').onsubmit = e => { e.preventDefault(); store.set('pass', $('#pass').value.trim()); $('#pass').value = ''; renderPass(); setStatus(pass() ? 'Passcode saved. Try again.' : 'Passcode cleared.'); };
+$('#cancel').onclick = () => { if (runCtl) { runCtl.abort(); setStatus('Cancelling…'); } };
+$('#pace').onchange = () => {
+  const v = $('#pace').value.trim();
+  if (!/^\d{1,2}:[0-5]\d$/.test(v)) { setStatus('Pace should look like 5:45 (minutes:seconds per km).', true); $('#pace').value = store.get('pace', '5:45'); return; }
+  store.set('pace', v); setStatus('Pace saved.'); renderWorkout(); if (list().length) renderResults();
+};
 $('#searchForm').onsubmit = e => { e.preventDefault(); const q = $('#q').value.trim(); if (q) search(q); };
 $('#locate').onclick = () => {
   if (!navigator.geolocation) { setStatus('Location is not available in this browser.', true); return; }
@@ -1373,6 +1414,7 @@ if ('serviceWorker' in navigator && window.isSecureContext && location.protocol 
 }
 $('#undo2').onclick = undo;
 $('#reset').onclick = () => {
+  if (isBusy()) return;
   pushHistory();
   Object.assign(state, { results: [], sel: 0, chat: [], vias: [], avoid: [], tweak: { climb: 0, green: 0, simple: 0 }, meetAt: null, picking: 'start', view: 'find' });
   saveAvoid(); renderVias(); renderChat(); renderViews(); renderResults(); renderShapes(); drawRoutes(); drawMarkers();
@@ -1383,22 +1425,28 @@ $('#friendForm').onsubmit = e => { e.preventDefault(); const q = $('#fq').value.
 $('#mfForm').onsubmit = e => { e.preventDefault(); const q = $('#mfq').value.trim(); if (q) search(q, setMeetFinish); };
 $('#mfTap').onclick = () => { state.picking = 'mfinish'; drawMarkers(); setStatus('Tap the map where you finish together.'); };
 $('#friendTap').onclick = () => { state.picking = 'friend'; drawMarkers(); setStatus("Tap the map at your friend's start."); };
-$('#ckey').value = ckey();
-$('#saveCkey').onclick = () => { store.set('ckey', cleanKey($('#ckey').value)); renderCkey(); setStatus(ckey() ? 'Claude key saved. Tap Test Claude to check it.' : 'Claude key cleared.'); };
-$('#testCkey').onclick = testClaude;
 $('#askForm').onsubmit = e => { e.preventDefault(); const t = $('#ask').value.trim(); if (t) { $('#ask').value = ''; ask(t); } };
 $('#ask').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('#askForm').requestSubmit(); } };
-renderCkey();
+renderModels();
 $('#addPoint').onclick = () => { state.picking = 'via'; drawMarkers(); setStatus('Tap the map where you want the route to go.'); };
-$('#clearVias').onclick = () => { pushHistory(); state.vias = []; renderVias(); drawMarkers(); adjust('Cleared your points', 30); };
-$('#clearAvoid').onclick = () => { pushHistory(); state.avoid = []; saveAvoid(); setStatus('Cleared. Press Find routes to re-plan.'); };
+$('#clearVias').onclick = () => { if (isBusy()) return; pushHistory(); state.vias = []; renderVias(); drawMarkers(); adjust('Cleared your points', 30); };
+$('#clearAvoid').onclick = () => { if (isBusy()) return; pushHistory(); state.avoid = []; saveAvoid(); setStatus('Cleared. Press Find routes to re-plan.'); };
 renderAvoid();
 
 $('#exportFavs').onclick = exportFavs;
 $('#importBtn').onclick = () => $('#importFavs').click();
 $('#importBtn').onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('#importFavs').click(); } };
 $('#importFavs').onchange = e => { const f = e.target.files[0]; if (f) importFavs(f); e.target.value = ''; };
+state.favs = cleanFavs(store.get('favs', []));
+if (location.hash.length > 3) {
+  try {
+    const r = routeFromLink(location.hash);
+    if (r) { state.results = [r]; state.sel = 0; state.view = 'find'; setStatus('Someone shared this route with you. Save it to keep it.'); }
+  } catch (e) { setStatus('That share link is damaged. Ask for it again.', true); }
+  history.replaceState(null, '', location.pathname + location.search);
+}
 setDist(state.dist); renderWorkout(); renderTypes(); renderGreens(); renderShapes(); renderViews(); renderResults();
 if (state.start) $('#startTxt').textContent = `Start: saved point (${state.start[0].toFixed(4)}, ${state.start[1].toFixed(4)})`;
 initMap();
+if (state.results.length) drawRoutes();
 }

@@ -108,15 +108,15 @@ textarea{flex:1;min-height:56px;padding:10px 12px;border:1px solid var(--line);b
 
     <details id="settings">
       <summary>Settings</summary>
-      <p class="sub">OpenRouteService API key. It is saved in this browser only, never in the file.</p>
-      <div class="row"><input type="password" id="key" placeholder="Paste your API key" autocomplete="off"><button class="primary" id="saveKey">Save</button></div>
-      <div class="row" style="margin-top:8px"><button id="testKey" type="button">Test key</button><span class="sub" id="keyState" style="margin:0"></span></div>
-      <p class="sub" style="margin-top:12px">Your easy pace (min:sec per km), used for time estimates</p>
+      <p class="sub">Your easy pace (min:sec per km), used for time estimates</p>
       <div class="row"><input type="text" id="pace" inputmode="numeric" placeholder="5:45" style="max-width:120px"></div>
-      <p class="sub" style="margin-top:16px">Claude API key, for "Ask Claude" (optional). Saved in this browser only.</p>
-      <div class="row"><input type="password" id="ckey" placeholder="sk-ant-…" autocomplete="off"><button class="primary" id="saveCkey" type="button">Save</button></div>
-      <div class="row" style="margin-top:8px;flex-wrap:wrap"><div class="seg" id="cmodels"></div><button id="testCkey" type="button">Test Claude</button></div>
-      <p class="sub" id="ckeyState"></p>
+      <p class="sub" style="margin-top:16px">Ask Claude model</p>
+      <div class="row" style="margin-top:8px;flex-wrap:wrap"><div class="seg" id="cmodels"></div></div>
+      <div id="passBox" hidden>
+        <p class="sub" style="margin-top:16px">Passcode. Ask whoever shared Waymark with you.</p>
+        <form id="passForm" class="row"><input type="password" id="pass" placeholder="Passcode" autocomplete="current-password"><button class="primary">Save</button></form>
+      </div>
+      <p class="sub" id="passState"></p>
     </details>
 
     <section>
@@ -187,7 +187,7 @@ textarea{flex:1;min-height:56px;padding:10px 12px;border:1px solid var(--line);b
       </div>
     </section>
 
-    <div class="row" style="margin-top:22px;align-items:stretch"><button id="go" class="go" style="margin-top:0;flex:1">Find routes</button><button id="reset" type="button" title="Clear routes, Claude chat, added points and avoids">Reset</button><button id="undo2" type="button" hidden>Undo</button></div>
+    <div class="row" style="margin-top:22px;align-items:stretch"><button id="go" class="go" style="margin-top:0;flex:1">Find routes</button><button id="cancel" type="button" hidden>Cancel</button><button id="reset" type="button" title="Clear routes, Claude chat, added points and avoids">Reset</button><button id="undo2" type="button" hidden>Undo</button></div>
     <p id="status" class="status" role="status"></p>
     <section id="askBox">
       <label class="h" for="ask">Ask Claude <span class="sub" style="margin:0">describe a change in your own words</span></label>
@@ -196,7 +196,7 @@ textarea{flex:1;min-height:56px;padding:10px 12px;border:1px solid var(--line);b
         <textarea id="ask" rows="2" placeholder="e.g. fewer zigzags, add some canal"></textarea>
         <button class="primary" id="askBtn">Send</button>
       </form>
-      <p class="sub">Sends Claude a text summary of the route, its roads and the parks and paths nearby. Your exact location, saved routes and Strava routes are not sent.</p>
+      <p class="sub">Sends Claude a text summary of the route, its roads and the parks and paths nearby. Your exact location and saved routes are not sent.</p>
     </section>
 
     <section>
@@ -242,7 +242,7 @@ textarea{flex:1;min-height:56px;padding:10px 12px;border:1px solid var(--line);b
         <li>Use "Send to Device" and sync your watch. The course appears under Navigation, then Courses.</li>
       </ol>
     </details>
-    <p class="sub" style="margin-top:18px">Routing, elevation and search by openrouteservice.org. Map data © OpenStreetMap contributors.</p>
+    <p class="sub" style="margin-top:18px">Routing, elevation and search by openrouteservice.org. Postcodes by postcodes.io. Map data © OpenStreetMap contributors.</p>
   </main>
 </div>
 
