@@ -1478,8 +1478,31 @@ if (location.hash.length > 3) {
   } catch (e) { setStatus('That share link is damaged. Ask for it again.', true); }
   history.replaceState(null, '', location.pathname + location.search);
 }
+// A run from the training plan (plan.html): set the run type, distance and workout from it.
+let planSession = null;
+try {
+  const raw = new URLSearchParams(location.search).get('session');
+  if (raw) {
+    const s = JSON.parse(raw);
+    if (s && TYPES[s.t]) {
+      planSession = { title: strIn(s.title, 60) || 'Plan session' };
+      state.type = s.t; store.set('type', s.t);
+      const w = s.w && cleanWorkout(s.w);
+      state.workout = w ? { ...w, on: true } : { ...(state.workout || WK_PRESETS.mp), on: false }; store.set('workout', state.workout);
+      state.dist = numIn(s.km, MIN_KM, MAX_KM) || state.dist;
+      if (w) state.dist = Math.min(MAX_KM, Math.max(MIN_KM, wkTotal(state.workout)));
+      store.set('dist', state.dist);
+      if (!['loop', 'outback', 'parks'].includes(state.shape)) { state.shape = 'loop'; store.set('shape', 'loop'); }
+    }
+    history.replaceState(null, '', location.pathname);
+  }
+} catch (e) { history.replaceState(null, '', location.pathname); }
 setDist(state.dist); renderWorkout(); renderTypes(); renderGreens(); renderShapes(); renderViews(); renderResults();
 if (state.start) $('#startTxt').textContent = `Start: saved point (${state.start[0].toFixed(4)}, ${state.start[1].toFixed(4)})`;
 initMap();
 if (state.results.length) drawRoutes();
+if (planSession) {
+  if (state.start) { setStatus(`From your plan: ${planSession.title}.`); go(); }
+  else setStatus(`From your plan: ${planSession.title}. Set your start, then press Find routes.`);
+}
 }

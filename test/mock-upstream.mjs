@@ -29,7 +29,26 @@ export function fakeRoute(body) {
   } }] };
 }
 
+// A plan answer: a sensible standard week for each requested week, as Claude would send it.
+function fakePlan(reqBody) {
+  const text = reqBody.messages[0].content, m = /Write weeks (\d+) to (\d+)/.exec(text);
+  const weeks = [];
+  for (let n = +m[1]; n <= +m[2]; n++) {
+    const target = +new RegExp(`Week ${n} \\([^)]*\\): [^,]+(?:, cutback)?, ([\\d.]+) km`).exec(text)[1];
+    weeks.push({ week: n, note: `Week ${n} focus`, sessions: [
+      { day: 'Tue', type: 'tempo', km: 0, title: 'Tempo', detail: 'Steady tempo at 4:50/km.', workout: { warmup_km: 2, reps: 1, rep_km: 4, recovery_km: 0, cooldown_km: 2, effort: 'thr' } },
+      { day: 'Thu', type: 'easy', km: Math.max(3, +(target * 0.25).toFixed(1)), title: 'Easy', detail: 'Easy and relaxed.' },
+      { day: 'Sat', type: 'easy', km: Math.max(3, +(target * 0.2).toFixed(1)), title: 'Easy', detail: 'Easy and relaxed.' },
+      { day: 'Sun', type: 'long', km: +(target * 0.35).toFixed(1), title: 'Long run', detail: 'Steady.' },
+      { day: 'Mon', type: 'easy', km: 5, title: 'Not a run day', detail: 'Should be dropped.' }
+    ] });
+  }
+  return { id: 'msg_plan', type: 'message', role: 'assistant', model: reqBody.model, stop_reason: 'tool_use', stop_sequence: null,
+    usage: { input_tokens: 900, output_tokens: 400 }, content: [{ type: 'tool_use', id: 'toolu_plan', name: 'write_weeks', input: { weeks } }] };
+}
+
 export function fakeClaude(reqBody) {
+  if (reqBody.tools && reqBody.tools[0].name === 'write_weeks') return fakePlan(reqBody);
   const last = reqBody.messages[reqBody.messages.length - 1].content;
   const greener = /green|canal|park/i.test(last);
   return { id: 'msg_test', type: 'message', role: 'assistant', model: reqBody.model, stop_reason: 'tool_use', stop_sequence: null,

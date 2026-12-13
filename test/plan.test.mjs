@@ -1,0 +1,187 @@
+// Training plans: the framework, the checks on Claude's weeks, file reading and the /api/plan function.
+import { test, after, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { installMockFetch } from './mock-upstream.mjs';
+await import('../public/plan-core.js');
+await import('../public/fitness.js');
+const P = globalThis.WaymarkPlan, F = globalThis.WaymarkFitness;
+
+const log = [];
+const restore = installMockFetch(log);
+after(restore);
+process.env.ANTHROPIC_API_KEY = 'sk-ant-test';
+const plan = (await import('../netlify/functions/plan.mjs')).default;
+beforeEach(() => { log.length = 0; delete process.env.WAYMARK_PASSCODE; });
+
+const base = { race: 'half', raceDate: '2027-04-04', today: '2026-12-13', weeklyKm: 32, longest: 14, runDays: [1, 3, 5, 6], longDay: 6, goal: '1:45:00', easy: '5:45' };
+
+test('framework: 16 weeks from next Monday, gentle build, cutbacks and taper', () => {
+  const fw = P.framework(base);
+  assert.equal(fw.start, '2026-12-14');
+  assert.equal(fw.weeks.length, 16);
+  for (let i = 1; i < fw.weeks.length - 2; i++) {
+    const a = fw.weeks[i - 1], b = fw.weeks[i];
+    if (!a.cut && !b.cut) assert.ok(b.km <= a.km * 1.1 + 0.5, `week ${b.n} jumps from ${a.km} to ${b.km}`);
+  }
+  assert.ok(fw.weeks.some(w => w.cut));
+  assert.equal(fw.weeks.at(-1).phase, 'Race');
+  assert.equal(fw.weeks.at(-2).phase, 'Taper');
+  assert.ok(Math.max(...fw.weeks.map(w => w.long)) <= 21.1);
+  assert.ok(fw.peak <= 32 * 1.6);
+});
+
+test('framework: refuses races too soon and too few run days, caps long plans at 24 weeks', () => {
+  assert.throws(() => P.framework({ ...base, raceDate: '2027-01-10' }), /too soon/);
+  assert.throws(() => P.framework({ ...base, runDays: [1, 6] }), /at least 3 days/);
+  const fw = P.framework({ ...base, raceDate: '2027-12-05' });
+  assert.equal(fw.weeks.length, 24);
+  assert.equal(fw.weeks.at(-1).monday, '2027-11-29');
+});
+
+test('standard weeks pass their own checks for every race', () => {
+  for (const race of Object.keys(P.RACES)) for (const [km, long, days] of [[15, 6, [1, 3, 6]], [40, 16, [1, 2, 3, 5, 6]], [70, 25, [0, 1, 2, 3, 4, 5, 6]]]) {
+    const fw = P.framework({ ...base, race, weeklyKm: km, longest: long, runDays: days, goal: '' }), pc = P.paces({ race, easy: '5:45' });
+    fw.weeks.forEach((w, i) => {
+      const std = P.standardWeek(fw, i, pc);
+      assert.ok(std.every(s => s.type === 'rest' || days.includes(s.day) || s.type === 'race'), `${race} wk ${w.n}: run on a rest day`);
+      if (w.raceWeek) assert.equal(std[fw.raceDay].type, 'race');
+      const c = P.checkWeek(fw, i, std.map(s => ({ ...s, day: P.DAYS[s.day] })), pc);
+      assert.ok(c.ok, `${race} ${km} km wk ${w.n}: ${c.why}`);
+    });
+  }
+});
+
+test('checkWeek drops runs on rest days and rejects weeks far off the target', () => {
+  const fw = P.framework(base), pc = P.paces(base), wk = fw.weeks[2];
+  const good = [{ day: 'Tue', type: 'easy', km: wk.km * 0.3, title: 'Easy', detail: '' }, { day: 'Thu', type: 'easy', km: wk.km * 0.3, title: 'Easy', detail: '' }, { day: 'Sun', type: 'long', km: wk.long, title: 'Long', detail: '' }, { day: 'Mon', type: 'easy', km: 8, title: 'x', detail: '' }];
+  const c = P.checkWeek(fw, 2, good, pc);
+  assert.ok(c.ok, c.why);
+  assert.equal(c.days[0].type, 'rest');
+  const huge = P.checkWeek(fw, 2, [{ day: 'Sun', type: 'long', km: 40, title: 'Long', detail: '' }], pc);
+  assert.equal(huge.ok, false);
+  assert.equal(P.checkWeek(fw, 2, 'nonsense', pc).ok, false);
+});
+
+test('paces from a goal time are faster than easy, and tempo sits between 10K and marathon', () => {
+  const pc = P.paces(base);
+  assert.equal(P.fmtPace(pc.race), '4:59/km');
+  assert.ok(pc.k5 < pc.k10 && pc.k10 < pc.thr && pc.thr < pc.mp && pc.mp < pc.easy);
+});
+
+test('session links carry type, distance and workout for the route finder', () => {
+  const u = new URL(P.sessionLink({ type: 'intervals', km: 9, title: '5 × 1 km', workout: { warm: 2, reps: 5, rep: 1, rec: 0.4, cool: 2, pace: 'k10' } }), 'https://x.test');
+  const s = JSON.parse(u.searchParams.get('session'));
+  assert.equal(s.t, 'tempo'); assert.equal(s.w.reps, 5);
+  const short = JSON.parse(new URL(P.sessionLink({ type: 'recovery', km: 3, title: 'r' }), 'https://x.test').searchParams.get('session'));
+  assert.equal(short.km, 5);
+});
+
+test('fitness: weekly km, longest and easy pace from the last 8 weeks', () => {
+  const now = Date.UTC(2026, 11, 13), day = 86400000, acts = [];
+  for (let i = 1; i <= 24; i++) acts.push({ t: now - i * 2 * day, km: i % 6 === 0 ? 16 : 8, sec: (i % 6 === 0 ? 16 : 8) * 340 });
+  acts.push({ t: now - 200 * day, km: 30, sec: 30 * 360 }); // old, ignored
+  const f = P.fitness(acts, now);
+  assert.equal(f.longest, 16);
+  assert.equal(f.easy, '5:40');
+  assert.ok(f.weeklyKm > 20 && f.weeklyKm < 30);
+  assert.ok(P.matchRun(acts, '2026-12-11', 8));
+});
+
+// ---------- files ----------
+function fitFile(sessions) { // a minimal FIT file with one definition and session messages
+  const def = [0x40, 0, 0, 18, 0, 4, 2, 4, 0x86, 5, 1, 0, 8, 4, 0x86, 9, 4, 0x86];
+  const body = [...def];
+  for (const s of sessions) {
+    const b = new DataView(new ArrayBuffer(14)); b.setUint8(0, 0);
+    b.setUint32(1, Math.round(s.t / 1000) - 631065600, true); b.setUint8(5, s.sport ?? 1); b.setUint32(6, s.sec * 1000, true); b.setUint32(10, s.km * 100000, true);
+    body.push(...new Uint8Array(b.buffer).slice(0, 14));
+  }
+  const h = new DataView(new ArrayBuffer(14)); h.setUint8(0, 14); h.setUint8(1, 0x20); h.setUint16(2, 2100, true); h.setUint32(4, body.length, true);
+  [46, 70, 73, 84].forEach((c, i) => h.setUint8(8 + i, c));
+  return new Uint8Array([...new Uint8Array(h.buffer), ...body, 0, 0]);
+}
+
+test('reads FIT session summaries, skipping rides', () => {
+  const t = Date.UTC(2026, 10, 1, 8);
+  const r = F.parseFIT(fitFile([{ t, km: 10, sec: 3300 }, { t: t + 3600e3, km: 40, sec: 5400, sport: 2 }]), 'a.fit');
+  assert.equal(r.length, 1);
+  assert.equal(r[0].km, 10); assert.equal(r[0].sec, 3300); assert.equal(r[0].t, t);
+});
+
+test('reads GPX tracks and TCX laps', () => {
+  const pts = Array.from({ length: 50 }, (_, i) => `<trkpt lat="${51.55 + i * 0.0009}" lon="-0.1"><time>${new Date(Date.UTC(2026, 10, 2, 7, 0, i * 30)).toISOString()}</time></trkpt>`).join('');
+  const g = F.parseGPX(`<gpx><trk><type>running</type><trkseg>${pts}</trkseg></trk></gpx>`, 'a.gpx')[0];
+  assert.ok(Math.abs(g.km - 4.9) < 0.1, g.km);
+  assert.equal(g.sec, 49 * 30);
+  assert.equal(F.parseGPX(`<gpx><trk><type>cycling</type><trkseg>${pts}</trkseg></trk></gpx>`, 'b.gpx').length, 0);
+  const tcx = `<TrainingCenterDatabase><Activities><Activity Sport="Running"><Lap StartTime="2026-11-03T07:00:00Z"><TotalTimeSeconds>1500</TotalTimeSeconds><DistanceMeters>5000</DistanceMeters><Track><Trackpoint><DistanceMeters>10</DistanceMeters></Trackpoint></Track></Lap><Lap StartTime="2026-11-03T07:25:00Z"><TotalTimeSeconds>1500</TotalTimeSeconds><DistanceMeters>4800</DistanceMeters></Lap></Activity></Activities></TrainingCenterDatabase>`;
+  const x = F.parseTCX(tcx, 'a.tcx')[0];
+  assert.equal(x.km, 9.8); assert.equal(x.sec, 3000);
+});
+
+test('reads Strava activities.csv (metres column) and Garmin summarized activities in centimetres', () => {
+  const csv = 'Activity ID,Activity Date,Activity Name,Activity Type,Elapsed Time,Distance,Moving Time,Distance\n1,"Nov 5, 2026, 7:12:33 AM",Morning Run,Run,3000,"10.02",2950,10020.5\n2,"Nov 6, 2026, 7:12:33 AM",Ride,Ride,3600,30,3500,30000\n';
+  const s = F.parseStravaCSV(csv);
+  assert.equal(s.length, 1); assert.ok(Math.abs(s[0].km - 10.02) < 0.01); assert.equal(s[0].sec, 2950);
+  assert.equal(new Date(s[0].t).toISOString(), '2026-11-05T07:12:33.000Z');
+  const g = F.parseGarminJSON(JSON.stringify([{ summarizedActivitiesExport: [{ activityType: 'running', startTimeLocal: Date.UTC(2026, 10, 7, 8), distance: 1200000, duration: 3960000, name: 'Run' }, { activityType: 'cycling', distance: 3000000, duration: 3600000, startTimeLocal: 1 }] }]));
+  assert.equal(g.length, 1); assert.equal(g[0].km, 12); assert.equal(g[0].sec, 3960);
+});
+
+test('reads runs out of a zip export', async () => {
+  // build a stored (uncompressed) zip with activities/1.fit and a gzipped gpx
+  const enc = new TextEncoder(), files = [];
+  files.push(['activities/1.fit', fitFile([{ t: Date.UTC(2026, 10, 8, 8), km: 7, sec: 2400 }])]);
+  const gpx = enc.encode(`<gpx><trk><trkseg>${Array.from({ length: 20 }, (_, i) => `<trkpt lat="${51.5 + i * 0.001}" lon="-0.1"><time>${new Date(Date.UTC(2026, 10, 9, 7, 0, i * 30)).toISOString()}</time></trkpt>`).join('')}</trkseg></trk></gpx>`);
+  const gz = new Uint8Array(await new Response(new Blob([gpx]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer());
+  files.push(['activities/2.gpx.gz', gz]);
+  const parts = [], cd = []; let off = 0;
+  for (const [name, data] of files) {
+    const n = enc.encode(name), lh = new DataView(new ArrayBuffer(30));
+    lh.setUint32(0, 0x04034b50, true); lh.setUint32(18, data.length, true); lh.setUint32(22, data.length, true); lh.setUint16(26, n.length, true);
+    parts.push(new Uint8Array(lh.buffer), n, data);
+    const ch = new DataView(new ArrayBuffer(46));
+    ch.setUint32(0, 0x02014b50, true); ch.setUint32(20, data.length, true); ch.setUint32(24, data.length, true); ch.setUint16(28, n.length, true); ch.setUint32(42, off, true);
+    cd.push(new Uint8Array(ch.buffer), n);
+    off += 30 + n.length + data.length;
+  }
+  const cdLen = cd.reduce((s, x) => s + x.length, 0), end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true); end.setUint16(8, files.length, true); end.setUint16(10, files.length, true); end.setUint32(12, cdLen, true); end.setUint32(16, off, true);
+  const zip = new File([...parts, ...cd, new Uint8Array(end.buffer)], 'export.zip');
+  const runs = await F.readFiles([zip]);
+  assert.equal(runs.length, 2);
+  assert.equal(runs[1].km, 7);
+  assert.ok(Math.abs(runs[0].km - 2.1) < 0.1);
+});
+
+// ---------- /api/plan ----------
+const post = (body, headers = {}) => new Request('https://waymark.test/api/plan', { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
+const readJSON = async res => JSON.parse(await res.text());
+
+test('plan function: sends only the framework and numbers, returns weeks in range', async () => {
+  const res = await plan(post({ profile: { ...base, note: 'Calf niggle\u0000 last month' }, from: 4, to: 6 }));
+  assert.equal(res.status, 200);
+  const data = await readJSON(res);
+  assert.deepEqual(data.weeks.map(w => w.week), [4, 5, 6]);
+  const sent = log.find(l => l.url.startsWith('https://api.anthropic.com/'));
+  assert.equal(sent.body.model, 'claude-sonnet-5-5');
+  assert.equal(sent.body.tools[0].name, 'write_weeks');
+  assert.equal(sent.body.fallbacks, 'default');
+  const text = sent.body.messages[0].content;
+  assert.match(text, /Write weeks 4 to 6/);
+  assert.match(text, /Week 16 \(2027-03-29\): Race/);
+  assert.match(text, /Runner's note: Calf niggle  last month/);
+  // the browser accepts these weeks once its checks run
+  const fw = P.framework(base), pc = P.paces(base);
+  for (const w of data.weeks) { const c = P.checkWeek(fw, w.week - 1, w.sessions, pc); assert.ok(c.ok, c.why); assert.equal(c.days[0].type, 'rest'); }
+});
+
+test('plan function: rejects bad input before calling Claude, and honours the passcode', async () => {
+  assert.equal((await plan(post({ profile: { ...base, race: 'ultra' }, from: 1, to: 3 }))).status, 400);
+  assert.equal((await plan(post({ profile: base, from: 1, to: 9 }))).status, 400);
+  assert.equal((await plan(post({ profile: { ...base, raceDate: '2027-01-03' }, from: 1, to: 3 }))).status, 400);
+  assert.equal(log.length, 0);
+  process.env.WAYMARK_PASSCODE = 'pace';
+  assert.equal((await plan(post({ profile: base, from: 1, to: 3 }))).status, 401);
+  assert.equal((await plan(post({ profile: base, from: 1, to: 3 }, { 'x-waymark-pass': 'pace' }))).status, 200);
+});

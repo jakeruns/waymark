@@ -28,6 +28,15 @@ python3 ../scripts/build_network.py .
 python3 ../scripts/build_spines.py . ../public/data/green.json
 ```
 
+## Training plans
+
+`/plan.html` builds a plan up to race day (6 to 24 weeks) for a 5K, 10K, half or marathon.
+
+- `public/plan-core.js` sets the safe frame: weekly km grows about 8% a week at most, every fourth week is easier, then a taper. It also works out training paces (from a goal time, or from your easy pace), and checks every week Claude writes. A week that is far off its target km or long run is replaced by a standard week.
+- `netlify/functions/plan.mjs` (`/api/plan`) asks Claude Sonnet 5.5 to write the sessions, three weeks per request so each answer fits Netlify's time limit. It accepts only numbers, choices and a short note, rebuilds the frame itself, and sends spaces while Claude writes so the request isn't cut off.
+- `public/fitness.js` reads Garmin and Strava exports (zip, .fit, .gpx, .tcx) on the device to fill in km a week, longest run and easy pace. Only those totals are sent to Claude. Uploaded runs also tick off sessions.
+- Each session's "Find a route" opens the route finder with the run type, distance and workout set (`/?session=...`), and searches straight away if a start is saved.
+
 ## Deploying on Netlify
 
 Netlify Functions need a Git or CLI deploy (drag-and-drop doesn't build them).

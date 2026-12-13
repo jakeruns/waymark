@@ -1,0 +1,276 @@
+// Waymark training plan screens: set a goal, Claude writes the plan, then each run links to the route finder.
+'use strict';
+{
+const $ = s => document.querySelector(s);
+const P = window.WaymarkPlan, F = window.WaymarkFitness;
+const store = {
+  get(k, d) { try { const v = localStorage.getItem('rf_' + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem('rf_' + k, JSON.stringify(v)); } catch (e) {} }
+};
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const pad = n => String(n).padStart(2, '0');
+const todayIso = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const niceDate = iso => { const t = P.parseDay(iso), d = new Date(t); return `${P.DAYS[P.dow(t)]} ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`; };
+const addDays = (iso, n) => P.isoDay(P.parseDay(iso) + n * P.DAY_MS);
+const CHUNK = 3; // weeks per request to Claude
+const setStatus = (id, t, err) => { const s = $(id); s.textContent = t; s.classList.toggle('err', !!err); };
+
+let plan = store.get('plan', null);
+let done = store.get('planDone', {});
+let runs = store.get('planRuns', []);
+const saveRuns = () => { runs = runs.sort((a, b) => b.t - a.t).slice(0, 3000); store.set('planRuns', runs.map(r => ({ t: r.t, km: +r.km.toFixed(2), sec: Math.round(r.sec) }))); };
+
+// ---------- 1. goal ----------
+function defaultSetup() {
+  const t = P.parseDay(todayIso()) + 16 * 7 * P.DAY_MS, sunday = t + ((6 - P.dow(t)) * P.DAY_MS);
+  return { race: 'half', raceDate: P.isoDay(sunday), goal: '', runDays: [1, 3, 5, 6], longDay: 6, weeklyKm: '', longest: '', easy: store.get('pace', ''), note: '' };
+}
+let setup = { ...defaultSetup(), ...store.get('planSetup', {}) };
+const saveSetup = () => store.set('planSetup', setup);
+
+function seg(el, opts, cur, pick, multi) {
+  el.innerHTML = Object.entries(opts).map(([k, v]) => `<button type="button" data-k="${esc(k)}" aria-pressed="${multi ? cur.includes(+k) : String(k) === String(cur)}">${esc(v)}</button>`).join('');
+  el.querySelectorAll('button').forEach(b => b.onclick = () => pick(b.dataset.k));
+}
+function renderSetup() {
+  seg($('#races'), Object.fromEntries(Object.entries(P.RACES).map(([k, r]) => [k, r.name.replace(' marathon', '')])), setup.race, k => { setup.race = k; saveSetup(); renderSetup(); });
+  seg($('#days'), Object.fromEntries(P.DAYS.map((d, i) => [i, d.slice(0, 2)])), setup.runDays, k => {
+    const d = +k, has = setup.runDays.includes(d);
+    setup.runDays = has ? setup.runDays.filter(x => x !== d) : [...setup.runDays, d].sort();
+    if (!setup.runDays.includes(setup.longDay) && setup.runDays.length) setup.longDay = setup.runDays[setup.runDays.length - 1];
+    saveSetup(); renderSetup();
+  }, true);
+  seg($('#longDay'), Object.fromEntries(P.DAYS.map((d, i) => [i, d.slice(0, 2)])), setup.longDay, k => { if (!setup.runDays.includes(+k)) setup.runDays = [...setup.runDays, +k].sort(); setup.longDay = +k; saveSetup(); renderSetup(); });
+  $('#longDay').querySelectorAll('button').forEach(b => { b.disabled = false; });
+  $('#dayCount').textContent = `${setup.runDays.length} runs a week`;
+  for (const id of ['raceDate', 'goal', 'weeklyKm', 'longest', 'easy', 'note']) if (document.activeElement !== $('#' + id)) $('#' + id).value = setup[id] ?? '';
+  $('#goal').placeholder = { '5k': '25:00', '10k': '50:00', half: '1:50:00', marathon: '3:59:00' }[setup.race];
+  try {
+    const fw = P.framework({ ...setup, today: todayIso() });
+    $('#weeksTxt').textContent = `${fw.weeks.length} weeks, starting ${niceDate(fw.start)}.` + (fw.start > todayIso() && P.parseDay(fw.start) - P.parseDay(todayIso()) > 7 * P.DAY_MS ? ' Plans run 24 weeks at most, so it starts later.' : '');
+    $('#weeksTxt').classList.remove('err');
+  } catch (e) { $('#weeksTxt').textContent = e.message; }
+}
+['raceDate', 'goal', 'weeklyKm', 'longest', 'easy', 'note'].forEach(id => $('#' + id).addEventListener('input', () => { setup[id] = $('#' + id).value; saveSetup(); if (id === 'raceDate') renderSetup(); }));
+
+$('#fitFiles').onchange = async e => {
+  const files = [...e.target.files]; e.target.value = '';
+  if (!files.length) return;
+  setStatus('#fitStatus', 'Reading your runs on this device…');
+  try {
+    const acts = await F.readFiles(files, (i, n) => setStatus('#fitStatus', `Reading your runs… ${i} of ${n} files`));
+    if (!acts.length) { setStatus('#fitStatus', 'No runs found in that file. Try the full export zip, or a few .fit or .gpx runs.', true); return; }
+    runs = [...acts, ...runs]; saveRuns();
+    const fit = P.fitness(acts, Date.now());
+    if (!fit) { setStatus('#fitStatus', 'Found runs, but none recent enough to judge your fitness.', true); return; }
+    Object.assign(setup, { weeklyKm: String(Math.round(fit.weeklyKm)), longest: String(fit.longest) });
+    if (fit.easy) setup.easy = fit.easy;
+    saveSetup(); renderSetup();
+    $('#fitSrc').textContent = 'from your export';
+    setStatus('#fitStatus', `From ${fit.runs} runs, ${niceDate(fit.from)} to ${niceDate(fit.to)}.` + (fit.stale ? ' Your latest run is a while ago, so adjust these if you have done less since.' : ' Adjust them if they look off.'));
+  } catch (err) { setStatus('#fitStatus', 'Could not read that file: ' + err.message, true); }
+};
+
+function readSetup() {
+  const n = v => v === '' || v == null ? NaN : Number(v);
+  if (!(n(setup.weeklyKm) >= 0)) throw new Error('Add roughly how many km a week you run now, or fill it in from an export.');
+  if (!(n(setup.longest) > 0)) throw new Error('Add your longest run in the last couple of months.');
+  if (setup.easy && !P.parsePace(setup.easy)) throw new Error('Easy pace should look like 5:45 (minutes:seconds per km).');
+  if (setup.goal && !P.parseTime(setup.goal)) throw new Error('Goal time should look like 1:45:00 or 48:30.');
+  return { race: setup.race, raceDate: setup.raceDate, goal: setup.goal.trim(), runDays: setup.runDays, longDay: setup.longDay, weeklyKm: n(setup.weeklyKm), longest: n(setup.longest), easy: setup.easy.trim(), note: setup.note.trim().slice(0, 300) };
+}
+
+async function askClaude(profile, from, to) {
+  const h = { 'Content-Type': 'application/json' }, pass = String(store.get('pass', '') || '');
+  if (pass) h['X-Waymark-Pass'] = pass;
+  const res = await fetch('/api/plan', { method: 'POST', headers: h, body: JSON.stringify({ profile, from, to }) });
+  let data = null; try { data = JSON.parse(await res.text()); } catch (e) {}
+  if (res.status === 401) throw Object.assign(new Error('This Waymark needs a passcode. Enter it in Settings on the Routes page.'), { stop: true });
+  if (res.status === 503 || res.status === 404) throw Object.assign(new Error((data && data.error) || 'Claude is not set up on this site yet.'), { stop: true });
+  if (!res.ok || !data || data.error) throw new Error((data && data.error) || 'Claude could not be reached.');
+  return data.weeks || [];
+}
+
+async function build() {
+  let profile, fw;
+  try { profile = { ...readSetup(), today: todayIso() }; fw = P.framework(profile); } catch (e) { setStatus('#buildStatus', e.message, true); return; }
+  const pc = P.paces(profile);
+  $('#build').disabled = true;
+  const chunks = []; for (let a = 1; a <= fw.weeks.length; a += CHUNK) chunks.push([a, Math.min(fw.weeks.length, a + CHUNK - 1)]);
+  const got = {}; let finished = 0, stopped = null;
+  setStatus('#buildStatus', `Claude is writing your ${fw.weeks.length}-week plan… this takes about half a minute.`);
+  const work = async ([a, b]) => {
+    for (let attempt = 0; attempt < 2 && !stopped; attempt++) {
+      try { for (const w of await askClaude(profile, a, b)) got[w.week] = w; break; }
+      catch (e) { if (e.stop) { stopped = e.message; break; } if (attempt) console.warn('Weeks', a, b, e.message); }
+    }
+    finished++;
+    if (!stopped) setStatus('#buildStatus', `Claude is writing your plan… ${Math.min(fw.weeks.length, finished * CHUNK)} of ${fw.weeks.length} weeks`);
+  };
+  const queue = chunks.slice();
+  await Promise.all([0, 1, 2].map(async () => { while (queue.length) await work(queue.shift()); }));
+  const weeks = fw.weeks.map((w, i) => {
+    const cw = got[w.n];
+    if (cw) { const c = P.checkWeek(fw, i, cw.sessions, pc); if (!c.ok) console.warn('Week', w.n, 'kept standard:', c.why); return { n: w.n, note: c.ok ? String(cw.note || '').slice(0, 120) : '', days: c.days, by: c.ok ? 'claude' : 'standard' }; }
+    return { n: w.n, note: '', days: P.standardWeek(fw, i, pc), by: 'standard' };
+  });
+  plan = { profile, fw, pc, weeks, built: Date.now() };
+  store.set('plan', plan);
+  $('#build').disabled = false;
+  const byClaude = weeks.filter(w => w.by === 'claude').length;
+  setStatus('#buildStatus', '');
+  location.hash = '#w' + currentWeek();
+  setStatus('#weekStatus', stopped ? `${stopped} For now this is Waymark's standard plan.` : byClaude < weeks.length ? `Claude wrote ${byClaude} of ${weeks.length} weeks; the rest use Waymark's standard plan. Rebuild from Goal to try again.` : '', !!stopped);
+}
+$('#build').onclick = build;
+
+// ---------- 2. week ----------
+function currentWeek() {
+  if (!plan) return 1;
+  const i = Math.floor((P.parseDay(todayIso()) - P.parseDay(plan.fw.start)) / (7 * P.DAY_MS));
+  return Math.min(plan.weeks.length, Math.max(1, i + 1));
+}
+const dayDate = (wk, d) => addDays(plan.fw.weeks[wk.n - 1].monday, d);
+const TAG = { rest: 'Rest', easy: 'Easy', recovery: 'Recovery', long: 'Long', tempo: 'Tempo', intervals: 'Intervals', hills: 'Hills', race: 'Race' };
+function renderWeek(n) {
+  const wk = plan.weeks[n - 1], fwk = plan.fw.weeks[n - 1], today = todayIso();
+  $('#wkRace').textContent = `${plan.fw.raceName} · ${niceDate(plan.fw.raceDate)}${plan.profile.goal ? ' · goal ' + plan.profile.goal : ''}`;
+  $('#wkTitle').textContent = `Week ${n} of ${plan.weeks.length}`;
+  const planned = wk.days.reduce((s, d) => s + d.km, 0);
+  const did = wk.days.reduce((s, d) => s + (done[dayDate(wk, d.day)] ? (done[dayDate(wk, d.day)].km || d.km) : 0), 0);
+  $('#wkMeta').innerHTML = `<span><b>${Math.round(planned)}</b> km planned</span><span><b>${Math.round(did)}</b> km done</span><span>${esc(fwk.phase)}${fwk.cut ? ' · easier week' : ''}</span>`;
+  $('#wkProg').style.width = Math.min(100, Math.round(100 * did / Math.max(1, planned))) + '%';
+  $('#weeks').innerHTML = plan.weeks.map(w => `<button type="button" data-n="${w.n}" aria-current="${w.n === n}">Wk ${w.n}</button>`).join('');
+  $('#weeks').querySelectorAll('button').forEach(b => b.onclick = () => { location.hash = '#w' + b.dataset.n; });
+  const cur = $('#weeks').querySelector('[aria-current=true]'); if (cur) cur.scrollIntoView({ block: 'nearest', inline: 'center' });
+  $('#wkNote').hidden = !wk.note; $('#wkNote').textContent = wk.note;
+  $('#dayList').innerHTML = wk.days.map(d => {
+    const date = dayDate(wk, d.day), dn = done[date], isToday = date === today;
+    const st = dn ? 'Done ✓' : isToday ? 'Today' : '';
+    return `<a class="day${isToday ? ' today' : ''}${d.type === 'rest' ? ' rest' : ''}" href="#s${date}">
+      <span class="d"><small>${P.DAYS[d.day]}</small><b>${new Date(P.parseDay(date)).getUTCDate()}</b></span>
+      <span class="body"><span class="t"><span class="tag t-${d.type}">${TAG[d.type]}</span>${esc(d.title)}</span>${d.type === 'rest' ? '' : `<span class="x">${esc(d.detail)}</span>`}</span>
+      <span class="st" style="${isToday && !dn ? 'color:var(--run)' : ''}">${st}</span></a>`;
+  }).join('');
+  const by = plan.weeks.filter(w => w.by === 'claude').length;
+  $('#byTxt').innerHTML = (by ? `Plan written by Claude${by < plan.weeks.length ? ` (${by} of ${plan.weeks.length} weeks)` : ''}, checked by Waymark for safe weekly distances.` : 'Waymark standard plan.') + ` Built ${niceDate(P.isoDay(Date.UTC(new Date(plan.built).getFullYear(), new Date(plan.built).getMonth(), new Date(plan.built).getDate())))}.`;
+}
+
+// Tick off planned runs that match uploaded runs (same day, or a day either side).
+function autoTick(acts) {
+  let n = 0; const today = todayIso();
+  for (const wk of plan.weeks) for (const d of wk.days) {
+    const date = dayDate(wk, d.day);
+    if (!d.km || date > today || (done[date] && done[date].how === 'upload')) continue;
+    const r = P.matchRun(acts, date, d.km);
+    if (r && Math.abs(P.parseDay(date) - Date.UTC(new Date(r.t).getUTCFullYear(), new Date(r.t).getUTCMonth(), new Date(r.t).getUTCDate())) < P.DAY_MS * 1.5) {
+      if (Object.values(done).some(x => x.t === r.t && x !== done[date])) continue; // one run, one session
+      done[date] = { km: +r.km.toFixed(2), sec: Math.round(r.sec), t: r.t, how: 'upload' }; n++;
+    }
+  }
+  store.set('planDone', done);
+  return n;
+}
+$('#runFiles').onchange = async e => {
+  const files = [...e.target.files]; e.target.value = ''; if (!files.length) return;
+  setStatus('#weekStatus', 'Reading your runs on this device…');
+  try {
+    const acts = await F.readFiles(files, (i, n) => setStatus('#weekStatus', `Reading… ${i} of ${n} files`));
+    runs = [...acts, ...runs]; saveRuns();
+    const n = autoTick(acts);
+    route();
+    setStatus('#weekStatus', n ? `Ticked off ${n} run${n > 1 ? 's' : ''} from your upload.` : acts.length ? 'Read your runs, but none were on planned run days so far.' : 'No runs found in that file.', !acts.length);
+  } catch (err) { setStatus('#weekStatus', 'Could not read that file: ' + err.message, true); }
+};
+
+// ---------- 3. session ----------
+const ROUTE_WHY = {
+  recovery: 'Waymark looks for the flattest, quietest green loop near your start.',
+  easy: 'Waymark looks for a green loop, with parks and towpaths where it can.',
+  long: 'Waymark finds a long, green route with little repeated ground.',
+  tempo: 'The hard parts go on the flattest stretch with the fewest turns.',
+  intervals: 'Reps go on the flattest stretch with the fewest turns, so you can hold the pace.',
+  hills: 'Waymark looks for the most climbing it can find nearby.',
+  race: 'Use it for a shake-out run, or practise on a route like the course.'
+};
+let curSession = null;
+function renderSession(date) {
+  const i = Math.floor((P.parseDay(date) - P.parseDay(plan.fw.start)) / (7 * P.DAY_MS));
+  const wk = plan.weeks[i]; if (!wk) { location.hash = '#w' + currentWeek(); return; }
+  const d = wk.days[P.dow(P.parseDay(date))], pc = plan.pc;
+  curSession = { date, d };
+  $('#backWeek').href = '#w' + wk.n; $('#backWeek').textContent = '‹ Week ' + wk.n;
+  $('#sDate').textContent = niceDate(date) + (date === todayIso() ? ' · Today' : '');
+  $('#sTitle').textContent = d.title;
+  $('#sDetail').textContent = d.type === 'rest' ? 'Rest, or a gentle walk and some stretching. Rest days are when the training sinks in.' : d.detail;
+  const w = d.workout;
+  $('#sSteps').hidden = d.type === 'rest';
+  if (d.type !== 'rest') {
+    const f = P.fmtPace, steps = [];
+    if (w) {
+      if (w.warm) steps.push(['Warm-up', `${w.warm} km easy`, '']);
+      for (let k = 0; k < w.reps; k++) {
+        steps.push([w.reps > 1 ? `Rep ${k + 1}` : 'Effort', `${w.rep} km at ${f(pc[w.pace])}`, 'fx']);
+        if (k < w.reps - 1 && w.rec) steps.push(['Jog', `${w.rec} km easy`, '']);
+      }
+      if (w.cool) steps.push(['Cool-down', `${w.cool} km easy`, '']);
+    } else {
+      const pace = { recovery: pc.recovery, easy: pc.easy, long: pc.long, hills: pc.easy, race: pc.race || pc.thr, tempo: pc.thr, intervals: pc.k10 }[d.type];
+      steps.push([`${d.km} km`, d.type === 'recovery' ? `${f(pace)} or slower` : `about ${f(pace)}`, '']);
+    }
+    $('#stepList').innerHTML = steps.map(s => `<li class="${s[2]}"><span>${esc(s[0])}</span><b>${esc(s[1])}</b></li>`).join('');
+  }
+  $('#sRoute').hidden = $('#sAfter').hidden = d.type === 'rest';
+  $('#routeWhy').textContent = ROUTE_WHY[d.type] || '';
+  $('#findRoute').textContent = `Find a route (${Math.max(5, Math.round(d.km * 10) / 10)} km)`;
+  renderDone();
+}
+function renderDone() {
+  const { date, d } = curSession, dn = done[date];
+  $('#doneBox').hidden = !dn;
+  $('#markDone').textContent = dn ? 'Not done' : 'Mark done';
+  if (!dn) return;
+  if (dn.how !== 'upload') { $('#doneBox').textContent = 'Done ✓ Upload the run from your watch to compare it with the plan.'; return; }
+  const pace = dn.sec / dn.km, pc = plan.pc, bits = [`Done ✓ ${dn.km.toFixed(1)} km at ${P.fmtPace(pace)}. Plan: ${d.km} km.`];
+  const off = (dn.km - d.km) / d.km;
+  if (off < -0.15) bits.push('A bit shorter than planned. Fine now and then; if it keeps happening, the plan may be too much.');
+  else if (off > 0.2) bits.push('Longer than planned. Keep an eye on the total for the week.');
+  if (['easy', 'recovery'].includes(d.type) && pace < pc.easy - 20) bits.push(`Quick for ${d.type === 'recovery' ? 'a recovery' : 'an easy'} run. Easy days work best properly easy, around ${P.fmtPace(d.type === 'recovery' ? pc.recovery : pc.easy)}.`);
+  else if (Math.abs(off) <= 0.15) bits.push('Right on target.');
+  $('#doneBox').textContent = bits.join(' ');
+}
+$('#findRoute').onclick = () => { if (curSession) location.href = P.sessionLink(curSession.d); };
+$('#markDone').onclick = () => {
+  const { date, d } = curSession;
+  if (done[date]) delete done[date]; else done[date] = { km: d.km, how: 'manual' };
+  store.set('planDone', done); renderDone();
+};
+$('#oneRun').onchange = async e => {
+  const files = [...e.target.files]; e.target.value = ''; if (!files.length) return;
+  setStatus('#sStatus', 'Reading the run on this device…');
+  try {
+    const acts = await F.readFiles(files);
+    const r = P.matchRun(acts, curSession.date, curSession.d.km) || (acts.length === 1 ? acts[0] : null);
+    if (!r) { setStatus('#sStatus', `No run on ${niceDate(curSession.date)} in that file.`, true); return; }
+    runs = [...acts, ...runs]; saveRuns();
+    done[curSession.date] = { km: +r.km.toFixed(2), sec: Math.round(r.sec), t: r.t, how: 'upload' };
+    store.set('planDone', done); setStatus('#sStatus', ''); renderDone();
+  } catch (err) { setStatus('#sStatus', 'Could not read that file: ' + err.message, true); }
+};
+
+// ---------- screens ----------
+function show(id) { ['#vSetup', '#vWeek', '#vSession'].forEach(v => { $(v).hidden = v !== id; }); window.scrollTo(0, 0); }
+function route() {
+  const h = location.hash;
+  if (!plan || h === '#setup') { show('#vSetup'); renderSetup(); $('#build').textContent = plan ? 'Rebuild my plan' : 'Build my plan'; return; }
+  let m = /^#s(\d{4}-\d{2}-\d{2})$/.exec(h);
+  if (m) { show('#vSession'); renderSession(m[1]); return; }
+  m = /^#w(\d+)$/.exec(h);
+  const n = m ? Math.min(plan.weeks.length, Math.max(1, +m[1])) : currentWeek();
+  show('#vWeek'); renderWeek(n);
+}
+addEventListener('hashchange', route);
+route();
+if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('/sw.js').catch(() => {});
+}
