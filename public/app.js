@@ -741,7 +741,7 @@ function score(r, target) {
   if (r.meet) r.penalty += 300 * Math.abs(r.meet.you - r.meet.friend) / target + 150 * Math.abs(r.meet.friend - target) / target;
   r.penalty -= GREEN_W[state.greenPref] * r.green;
   r.zig = zigzags(r.coords);
-  r.penalty += 3 * turnsKm; // fewer turns reads as a more natural route for any run
+  r.penalty += 3 * (r.nat ? 4 * r.nat.sharpPerKm : turnsKm); // fewer turns reads as a more natural route (geometric turns when known: router steps count every path junction)
   if (wkOn()) { r.wk = effortStats(r, state.workout); r.penalty += 8 * r.wk.climbKm + 6 * r.wk.turnsKm; }
   r.penalty += (12 + 10 * state.tweak.simple) * r.zig + state.tweak.simple * 3 * turnsKm;
 
@@ -756,7 +756,8 @@ function score(r, target) {
   if (state.type === 'hills') why.push(`${Math.round(r.ascent)} m of climbing`);
   else if (climb < 3) why.push('very flat'); else if (climb > 8) why.push('hilly for London');
   if (r.main < 0.1) why.push('few main roads'); else if (r.main > 0.3) why.push(`${pct(r.main)} on main roads`);
-  if (state.type === 'tempo' || turnsKm > 4.5) why.push(`${turnsKm.toFixed(1)} turns per km`);
+  if (r.nat) { if (state.type === 'tempo' || r.nat.sharpPerKm > 2) why.push(`${r.nat.sharpPerKm.toFixed(1)} sharp turns per km`); } // path junctions aren't turns
+  else if (state.type === 'tempo' || turnsKm > 4.5) why.push(`${turnsKm.toFixed(1)} turns per km`);
   if (r.overlap > 0.15 && !(r.plan && /park|out-back/.test(r.plan.kind))) why.push(`${pct(r.overlap)} repeated ground`); // laps and out-and-backs repeat on purpose
   if (r.zig * km >= 3 && !r.park) why.push(`${Math.round(r.zig * km)} sharp turn-backs`);
   if (r.rough > 0.1) why.push(`${pct(r.rough)} unpaved`);
