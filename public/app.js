@@ -163,9 +163,14 @@ async function greenData() { // London's towpaths, river paths and park laps, tr
   return greenNet;
 }
 async function spineCandidate(plan) {
-  const o = [state.start[1], state.start[0]], w = WaymarkPlanner.waypoints(plan, o);
-  const body = baseBody(w.pts); body.radiuses = w.radiuses;
-  const r = toRoute((await ors('/v2/directions/foot-walking/geojson', body)).features[0], false);
+  const o = [state.start[1], state.start[0]];
+  let w = WaymarkPlanner.waypoints(plan, o), f = null;
+  for (let tries = 0; !f; tries++) { // a pin the router can't reach is dropped, up to 6 times
+    const body = baseBody(w.pts); body.radiuses = w.radiuses;
+    try { f = (await ors('/v2/directions/foot-walking/geojson', body)).features[0]; }
+    catch (e) { const next = e.name !== 'AbortError' && tries < 6 && WaymarkPlanner.dropFailedPin(w, e.message); if (!next) throw e; w = next; }
+  }
+  const r = toRoute(f, false);
   r.via = plan.names; r.plan = { kind: plan.kind, laps: (plan.legs.find(l => l.park) || {}).laps || 0, text: WaymarkPlanner.describe(plan) };
   return tidy(r, 300); // only short spurs: an out-and-back is meant to come back
 }

@@ -263,6 +263,16 @@
   }
   const isNatural = (m, kind, laps) => m.turnbacks <= 2 && m.sharpPerKm <= 3 && m.repeat <= repeatAllowed(kind, laps || 1) + 0.15;
 
+  // When the router can't use one of our pins (no path within reach, or no way between two pins),
+  // drop that pin and try again. Returns new waypoints, or null if there's nothing sensible to drop.
+  function dropFailedPin(w, message) {
+    const m = String(message || '');
+    const a = /coordinate (\d+)/.exec(m), b = /between points (\d+)\D*?\(.*?\)\D*?(\d+)/.exec(m);
+    // no way between two pins: one of them is on a bit of path the router sees as cut off, so drop both
+    const drop = (a ? [+a[1]] : b ? [+b[1], +b[2]] : []).filter(k => k > 0 && k < w.pts.length - 1); // never the start or finish
+    if (!drop.length || w.pts.length - drop.length < 3) return null;
+    return { pts: w.pts.filter((_, i) => !drop.includes(i)), radiuses: w.radiuses.filter((_, i) => !drop.includes(i)) };
+  }
   function describe(p) { // one line for the route card
     const lap = p.legs.find(l => l.park), laps = lap ? (lap.laps > 1 ? lap.laps + ' laps of ' : 'a lap of ') + lap.park.name : '';
     const on = nm => (/(path|towpath|walk|way|trail|greenway|canal|river|brook)$/i.test(nm) ? 'along ' : 'through ') + nm, sp = p.names[0];
@@ -276,5 +286,5 @@
     }
     return p.names.join(', ');
   }
-  root.WaymarkPlanner = { describe, prepare, plan, waypoints, trimSpurs, metrics, naturalPenalty, isNatural, nearest, hav };
+  root.WaymarkPlanner = { describe, dropFailedPin, prepare, plan, waypoints, trimSpurs, metrics, naturalPenalty, isNatural, nearest, hav };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

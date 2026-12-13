@@ -43,3 +43,11 @@ test('naturalness: staircase streets score worse than a towpath', () => {
   assert.ok(a.sharpPerKm > b.sharpPerKm + 1);
   assert.ok(P.naturalPenalty(a, 'loop') > P.naturalPenalty(b, 'loop'));
 });
+
+test('a pin the router cannot use is dropped, never the start or finish', () => {
+  const w = { pts: Array.from({ length: 10 }, (_, i) => [i, 0]), radiuses: Array(10).fill(35) };
+  assert.equal(P.dropFailedPin(w, 'Could not find routable point within a radius of 35.0 meters of specified coordinate 3: -0.2 51.4').pts.length, 9);
+  assert.equal(P.dropFailedPin(w, 'Unable to find a route between points 6 (-0.0452880 51.5939930) and 7 (-0.0447460 51.5959260).').pts.length, 8);
+  assert.equal(P.dropFailedPin(w, 'Could not find routable point within a radius of 350.0 meters of specified coordinate 0: -0.2 51.4'), null);
+  assert.equal(P.dropFailedPin(w, 'something else'), null);
+});
