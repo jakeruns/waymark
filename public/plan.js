@@ -99,7 +99,7 @@ async function askClaude(profile, from, to) {
 }
 
 async function build() {
-  if (A) { const c = await A.config(); if (c.accounts && !A.current()) { afterSignIn = '#setup'; location.hash = '#account'; setStatus('#acctStatus', 'Sign in first, then Claude builds your plan. Your plan is saved to your account.'); return; } }
+  if (A) { const c = await A.config(); if (c.accounts && !A.current()) { store.set('buildAfter', Date.now()); location.hash = '#account'; setStatus('#acctStatus', 'Sign in with your email, then Claude builds your plan straight away. It is saved to your account.'); return; } }
   let profile, fw;
   try { profile = { ...readSetup(), today: todayIso() }; fw = P.framework(profile); } catch (e) { setStatus('#buildStatus', e.message, true); return; }
   const pc = P.paces(profile);
@@ -362,6 +362,7 @@ function renderAccount() {
 }
 async function renderAcctLinks() {
   const c = await A.config(), s = A.current();
+  $('#buildHint').hidden = !(c.accounts && !s);
   document.querySelectorAll('.acctLink').forEach(a => { a.hidden = !c.accounts; a.textContent = s ? 'Account' : 'Sign in'; });
 }
 let pendingEmail = '';
@@ -387,8 +388,12 @@ if (A) {
 }
 async function signedIn() {
   setStatus('#acctStatus', '');
+  const hadPlan = !!plan;
   try { const r = await A.sync(); if (r === 'pulled') reloadState(); } catch (err) { console.warn(err.message); }
   renderAcctLinks();
+  // They pressed Build before signing in: carry on and build (unless their account already has a plan).
+  const wantBuild = Date.now() - store.get('buildAfter', 0) < 30 * 60000; store.set('buildAfter', 0);
+  if (wantBuild && !(plan && !hadPlan)) { location.hash = '#setup'; route(); build(); return; }
   const to = afterSignIn || (plan ? '#w' + currentWeek() : '#setup'); afterSignIn = null;
   if (location.hash === to) route(); else location.hash = to;
 }
