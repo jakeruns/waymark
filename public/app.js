@@ -1559,7 +1559,7 @@ async function signNudge(strong) { // after a route or a save: suggest an accoun
 $('#nudgeX').onclick = () => { store.set('nudgeOff', true); $('#signNudge').hidden = true; };
 const firstVisit = !store.get('welcomed', false) && !state.start && !state.results.length && !planSession;
 if (firstVisit) $('#welcome').hidden = false;
-const welcomeDone = () => { store.set('welcomed', true); $('#welcome').hidden = true; };
+const welcomeDone = () => { store.set('welcomed', true); $('#welcome').hidden = true; if (typeof planCard === 'function') planCard(); };
 $('#wSkip').onclick = () => { welcomeDone(); $('#q').focus(); };
 document.querySelector('#welcome .wplan').onclick = () => { store.set('welcomed', true); window.waymarkHit && waymarkHit('welcome_plan'); };
 $('#wNear').onclick = () => {
@@ -1571,6 +1571,52 @@ $('#wNear').onclick = () => {
     if (cityOf(state.start)) go(); // sensible defaults: 10 km easy loop, greenest
   }, () => { welcomeDone(); setStatus('Could not get your location. Type a postcode or tap the map instead.', true); $('#q').focus(); }, { enableHighAccuracy: true, timeout: 10000 });
 };
+// Training plan card: an invitation before a plan exists, then "today" from the saved plan.
+function planCard() {
+  const card = $('#planCard'), plan = store.get('plan', null), done = store.get('planDone', {});
+  const pad = n => String(n).padStart(2, '0'), iso = d => `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
+  const day = s => { const [y, m, d] = s.split('-').map(Number); return Date.UTC(y, m - 1, d); };
+  const now = new Date(), today = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+  const L = ['M', 'T', 'W', 'T', 'F', 'S', 'S'], NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  const bars = days => days.map((d, i) => `<i class="${d.cls}" data-d="${L[i]}" style="height:${d.h}px"></i>`).join('');
+  const ok = plan && plan.weeks && plan.fw && plan.fw.weeks && plan.weeks.length;
+  if (!ok || today > plan.fw.raceDate) {
+    // Sample week: easy, tempo, easy, long, with rest days.
+    const sample = [8, 26, 12, 40, 8, 22, 54];
+    $('#pcWeek').innerHTML = bars(sample.map((h, i) => ({ h, cls: h < 10 ? 'rest' : i === 6 || i === 1 ? 'k' : '' })));
+    if (ok) { $('#pcEye').textContent = 'Plan complete'; $('#pcTitle').textContent = 'What’s next?'; $('#pcText').textContent = 'Build a fresh plan for your next race.'; }
+    card.href = '/plan.html' + (ok ? '#setup' : '');
+    card.hidden = !$('#welcome').hidden && !ok;
+    return;
+  }
+  const wi = Math.min(plan.weeks.length - 1, Math.max(0, Math.floor((day(today) - day(plan.fw.start)) / 864e5 / 7)));
+  const wk = plan.weeks[wi], mon = plan.fw.weeks[wi].monday, dateOf = d => iso(new Date(day(mon) + d * 864e5));
+  const byDay = Array.from({ length: 7 }, (_, i) => wk.days.find(d => d.day === i) || { type: 'rest', km: 0 });
+  const maxKm = Math.max(1, ...byDay.map(d => d.km || 0));
+  $('#pcWeek').innerHTML = bars(byDay.map((d, i) => {
+    const dt = dateOf(i), h = d.km ? 14 + Math.round(44 * d.km / maxKm) : 8;
+    return { h, cls: [d.km ? (done[dt] ? 'done' : 'k') : 'rest', dt === today ? 'now' : ''].join(' ') };
+  }));
+  const started = today >= plan.fw.start;
+  const next = byDay.map((d, i) => ({ d, i, dt: dateOf(i) })).find(x => x.dt >= today && x.d.km && !done[x.dt]);
+  const t = byDay.find((d, i) => dateOf(i) === today);
+  $('#pcEye').textContent = `${started ? `Week ${wi + 1} of ${plan.weeks.length}` : 'Starts ' + NAMES[(new Date(day(plan.fw.start)).getUTCDay() + 6) % 7] + ' ' + new Date(day(plan.fw.start)).getUTCDate()} · ${plan.fw.raceName || 'Your plan'}`;
+  if (t && t.km && !done[today]) {
+    $('#pcTitle').textContent = `Today: ${t.title || 'Run'}`; $('#pcText').textContent = t.detail || `${t.km} km`;
+    $('#pcCta').innerHTML = 'Find today’s route <span aria-hidden="true">→</span>'; card.href = '/plan.html#s' + today;
+  } else if (next) {
+    $('#pcTitle').textContent = done[today] ? 'Nice work today ✓' : 'Rest day today';
+    $('#pcText').textContent = `Next: ${NAMES[next.i]}, ${next.d.title || next.d.km + ' km'}.`;
+    $('#pcCta').innerHTML = 'Open my plan <span aria-hidden="true">→</span>'; card.href = '/plan.html#s' + next.dt;
+  } else {
+    $('#pcTitle').textContent = 'Week done'; $('#pcText').textContent = 'See what’s coming next week, or chat with your coach.';
+    $('#pcCta').innerHTML = 'Open my plan <span aria-hidden="true">→</span>'; card.href = '/plan.html';
+  }
+  card.hidden = false;
+}
+planCard();
+$('#planCard').addEventListener('click', () => { store.set('welcomed', true); window.waymarkHit && waymarkHit('plan_card'); });
+addEventListener('storage', e => { if (e.key === 'rf_plan' || e.key === 'rf_planDone') planCard(); });
 if (wkOn()) $('#more').open = true;
 if (planSession) {
   if (state.start) { setStatus(`From your plan: ${planSession.title}.`); go(); }
