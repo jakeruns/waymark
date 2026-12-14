@@ -779,7 +779,7 @@ let map = null, startMk = null, finishMk = null, friendMk = null, lines = [], av
 function initMap() {
   if (!window.L) { setStatus('Map library failed to load. Check your connection.', true); return; }
   map = L.map('map', { zoomControl: true }).setView(state.start || LONDON, state.start ? 14 : 11);
-  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap contributors · green paths from OpenStreetMap via Overture Maps (ODbL)' }).addTo(map);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' }).addTo(map);
   map.on('click', e => {
     const p = [e.latlng.lat, e.latlng.lng];
     if (state.picking === 'finish') { state.finish = p; state.picking = 'start'; drawMarkers(); renderFinish(); }
