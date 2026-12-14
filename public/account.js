@@ -4,7 +4,7 @@
 (function (root) {
   const SESSION = 'rf_session';
   // What follows you between devices (localStorage keys without the rf_ prefix).
-  const SYNCED = ['plan', 'planDone', 'planSetup', 'planRuns', 'pace', 'favs'];
+  const SYNCED = ['plan', 'planDone', 'planSetup', 'planRuns', 'pace', 'favs', 'coach'];
   // "Your routes" (from GPS tracks, so they show where someone lives) only sync when the runner turns it on.
   const MINE = ['myRoutes', 'myRoutesGone', 'syncMyRoutes'];
   const keys = remote => localStorage.getItem('rf_syncMyRoutes') === 'true' || (remote && remote.syncMyRoutes === 'true') ? SYNCED.concat(MINE) : SYNCED;

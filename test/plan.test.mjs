@@ -241,3 +241,24 @@ test('feedback function: off by default; sends the run against the plan; only of
     assert.match(sent, /Runner says: Legs heavy today/);
   } finally { delete process.env.WAYMARK_FEEDBACK; }
 });
+
+test('coach function: answers with the plan in context, keeps history, only offers dates from today', async () => {
+  const coach = (await import('../netlify/functions/coach.mjs')).default;
+  const req = body => new Request('https://waymark.test/api/coach', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const body = { today: '2027-01-18', race: 'Half marathon on 2027-04-11', paces: P.paces(base), weeks: [{ n: 6, phase: 'Build', planned: 40, done: 12, long: 16 }],
+    recent: [{ date: '2027-01-17', type: 'long', km: 16, title: 'Long run', done: { km: 16.2, sec: 5900 } }],
+    upcoming: [{ date: '2027-01-21', type: 'tempo', km: 10, title: 'Tempo' }, { date: '2027-01-24', type: 'long', km: 18, title: 'Long' }],
+    runs: [{ date: '2027-01-17', km: 16.2, sec: 5900 }],
+    history: [{ role: 'claude', text: 'Hi' }, { role: 'me', text: 'How am I doing?' }, { role: 'claude', text: 'Well.' }], question: "I can't run Thursday" };
+  assert.equal((await coach(req({ ...body, question: '' }))).status, 400);
+  const res = await coach(req(body));
+  assert.equal(res.status, 200);
+  const d = JSON.parse(await res.text());
+  assert.match(d.answer, /rest day/);
+  assert.deepEqual(d.changes.map(c => c.date), ['2027-01-21']);
+  const sent = log.filter(l => l.url.startsWith('https://api.anthropic.com/')).pop().body;
+  assert.equal(sent.messages[0].role, 'user');
+  assert.equal(sent.messages.length, 3);
+  assert.match(sent.messages[2].content, /2027-01-17 Sun: long, 16 km "Long run" \[done: 16\.2 km/);
+  assert.match(sent.messages[2].content, /I can't run Thursday$/);
+});

@@ -49,6 +49,15 @@ function fakePlan(reqBody) {
 
 export function fakeClaude(reqBody) {
   if (reqBody.tools && reqBody.tools[0].name === 'write_weeks') return fakePlan(reqBody);
+  if (reqBody.tools && reqBody.tools[0].name === 'coach_reply') {
+    const text = reqBody.messages[reqBody.messages.length - 1].content;
+    const ask = text.split('</plan>').pop(), mayChange = text.split('Sessions you may change')[1] || '';
+    const next = [...mayChange.matchAll(/^(\d{4}-\d{2}-\d{2}) \w+: (\w+), ([\d.]+) km/gm)].map(m => ({ date: m[1], type: m[2], km: +m[3] }));
+    const move = /can't|cannot|move|busy|sore|tired/i.test(ask) && next[0];
+    const input = { answer: move ? `No problem. I've swapped ${next[0].date} to a rest day.` : 'You are on track: 3 of 4 runs done this week.',
+      changes: move ? [{ date: next[0].date, type: 'rest', km: 0, title: 'Rest day', detail: 'Rest.' }, { date: '2020-01-01', type: 'long', km: 40, title: 'Past', detail: '' }] : [] };
+    return { id: 'msg_coach', type: 'message', role: 'assistant', model: reqBody.model, stop_reason: 'tool_use', stop_sequence: null, usage: { input_tokens: 900, output_tokens: 90 }, content: [{ type: 'tool_use', id: 'toolu_coach', name: 'coach_reply', input }] };
+  }
   if (reqBody.tools && reqBody.tools[0].name === 'give_feedback') {
     const text = reqBody.messages[0].content, tired = /heavy|tired|pain|tight/i.test(text);
     const next = [...text.matchAll(/^(\d{4}-\d{2}-\d{2}) \(\w+\): (\w+), ([\d.]+) km/gm)].map(m => ({ date: m[1], type: m[2], km: +m[3] }));

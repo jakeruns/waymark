@@ -21,7 +21,7 @@ let done = store.get('planDone', {});
 let runs = store.get('planRuns', []);
 const A = window.WaymarkAccount;
 let afterSignIn = null; // where to go once signed in
-function reloadState() { plan = store.get('plan', null); done = store.get('planDone', {}); runs = store.get('planRuns', []); setup = { ...defaultSetup(), ...store.get('planSetup', {}) }; }
+function reloadState() { plan = store.get('plan', null); done = store.get('planDone', {}); runs = store.get('planRuns', []); setup = { ...defaultSetup(), ...store.get('planSetup', {}) }; coach = store.get('coach', []); }
 const saveRuns = () => { runs = runs.sort((a, b) => b.t - a.t).slice(0, 3000); store.set('planRuns', runs.map(r => ({ t: r.t, km: +r.km.toFixed(2), sec: Math.round(r.sec) }))); };
 
 // ---------- 1. goal ----------
@@ -355,10 +355,11 @@ $('#oneRun').onchange = async e => {
 };
 
 // ---------- screens ----------
-function show(id) { ['#vSetup', '#vWeek', '#vSession', '#vAccount'].forEach(v => { $(v).hidden = v !== id; }); window.scrollTo(0, 0); }
+function show(id) { ['#vSetup', '#vWeek', '#vSession', '#vAccount', '#vCoach'].forEach(v => { $(v).hidden = v !== id; }); window.scrollTo(0, 0); }
 function route() {
   const h = location.hash;
   if (h === '#account') { show('#vAccount'); renderAccount(); return; }
+  if (h === '#coach' && plan) { show('#vCoach'); renderCoach(); return; }
   if (!plan || h === '#setup') { show('#vSetup'); renderSetup(); $('#build').textContent = plan ? 'Rebuild my plan' : 'Build my plan'; return; }
   let m = /^#s(\d{4}-\d{2}-\d{2})$/.exec(h);
   if (m) { show('#vSession'); renderSession(m[1]); return; }
@@ -366,6 +367,88 @@ function route() {
   const n = m ? Math.min(plan.weeks.length, Math.max(1, +m[1])) : currentWeek();
   show('#vWeek'); renderWeek(n);
 }
+// ---------- coach chat ----------
+let coach = store.get('coach', []);
+const saveCoach = () => { coach = coach.slice(-60); store.set('coach', coach); };
+const IDEAS = ['How is my training going?', "I can't run on Thursday this week", 'My legs feel heavy, should I ease off?', 'Am I on track for my goal?'];
+function weekOf(date) { const s = sessionAt(date); return s ? s.wk : null; }
+function coachContext() {
+  const today = todayIso(), sess = (from, n) => { const out = []; for (let k = 0; k < n; k++) { const dt = addDays(from, k), s = sessionAt(dt); if (s) { const dn = done[dt]; out.push({ date: dt, ...s.d, done: dn ? { km: dn.km || s.d.km, sec: dn.sec || null } : null }); } } return out; };
+  const weeks = plan.weeks.map((w, i) => {
+    const mon = plan.fw.weeks[i].monday, past = addDays(mon, 6) < today;
+    return { n: w.n, phase: plan.fw.weeks[i].phase, planned: Math.round(w.days.reduce((a, x) => a + x.km, 0)), long: Math.max(...w.days.map(x => x.km)),
+      done: past || mon <= today ? Math.round(w.days.reduce((a, x) => { const e = done[addDays(mon, x.day)]; return a + (e ? (e.km || x.km) : 0); }, 0)) : undefined };
+  });
+  const since = Date.now() - 56 * P.DAY_MS;
+  return {
+    today, race: `${plan.fw.raceName} on ${plan.fw.raceDate}${plan.profile.goal ? ', goal ' + plan.profile.goal : ''}`, note: plan.profile.note || '',
+    paces: plan.pc, weeks, recent: sess(addDays(today, -14), 14), upcoming: sess(today, 21),
+    runs: runs.filter(r => r.t >= since).slice(0, 40).map(r => ({ date: P.isoDay(r.t - new Date(r.t).getTimezoneOffset() * 60000), km: r.km, sec: r.sec }))
+  };
+}
+function renderCoach() {
+  $('#coachBack').href = '#w' + currentWeek();
+  const log = $('#coachLog');
+  log.innerHTML = coach.length ? coach.map((m, i) => m.role === 'me' ? `<div class="msg me">${esc(m.text)}</div>`
+    : `<div class="msg ai">${esc(m.text)}${m.changes && m.changes.length ? `<ul class="steps">${m.changes.map(c => `<li><span>${esc(niceDate(c.date))}</span><b>${c.type === 'rest' ? 'Rest' : esc(c.title || c.type) + ' · ' + c.km + ' km'}</b></li>`).join('')}</ul>`
+      + (m.decided ? `<small>${m.decided === 'applied' ? 'Plan updated.' : m.decided === 'kept' ? 'Kept your plan as it was.' : esc(m.decided)}</small>`
+        : `<div class="row"><button type="button" class="primary" data-apply="${i}">Update my plan</button><button type="button" data-keep="${i}">Keep my plan</button></div>`) : ''}</div>`).join('')
+    : '<div class="msg ai">Hi! I can see your plan and the runs you have logged. Ask me anything about your training, or tell me what has changed and I will suggest how to adjust the plan.</div>';
+  log.querySelectorAll('[data-apply]').forEach(b => b.onclick = () => applyCoach(+b.dataset.apply));
+  log.querySelectorAll('[data-keep]').forEach(b => b.onclick = () => { coach[+b.dataset.keep].decided = 'kept'; saveCoach(); renderCoach(); });
+  $('#coachIdeas').innerHTML = coach.length ? '' : IDEAS.map(q => `<button type="button">${esc(q)}</button>`).join('');
+  $('#coachIdeas').querySelectorAll('button').forEach(b => b.onclick = () => { $('#coachQ').value = b.textContent; $('#coachQ').focus(); });
+}
+// Apply a reply's changes, within limits: only today onwards, race day untouched, and no week more than
+// 10% bigger (or a long run more than 10% longer) than it was.
+function applyCoach(i) {
+  const m = coach[i], today = todayIso(), touched = new Map();
+  for (const c of m.changes) {
+    const at = sessionAt(c.date); if (!at || c.date < today || at.d.type === 'race' || c.type === 'race') continue;
+    if (!touched.has(at.wk)) touched.set(at.wk, at.wk.days.map(d => ({ ...d })));
+  }
+  const before = new Map([...touched].map(([wk, days]) => [wk, days]));
+  for (const c of m.changes) {
+    const at = sessionAt(c.date); if (!at || !touched.has(at.wk) || c.date < today || at.d.type === 'race' || c.type === 'race') continue;
+    const old = at.d, km = c.type === 'rest' ? 0 : Math.round(Math.max(1, Math.min(60, Number(c.km) || 0)) * 10) / 10;
+    const d = { day: old.day, type: km ? c.type : 'rest', km, title: String(c.title || '').slice(0, 60) || (km ? `${km} km ${c.type}` : 'Rest day'), detail: String(c.detail || '').slice(0, 240), changed: true };
+    if (old.workout && d.type === old.type && km) { const w = { ...old.workout }; w.cool = Math.round((w.cool + km - P.wkTotal(w)) * 10) / 10; if (w.cool >= 0) d.workout = w; }
+    at.wk.days[old.day] = d;
+  }
+  let bad = null;
+  for (const [wk, oldDays] of before) {
+    const tot = a => a.reduce((s, x) => s + x.km, 0), lng = a => Math.max(0, ...a.map(x => x.km));
+    if (tot(wk.days) > tot(oldDays) * 1.1 + 1 || lng(wk.days) > lng(oldDays) * 1.1 + 0.5) { bad = wk.n; wk.days = oldDays; }
+  }
+  m.decided = bad ? `Week ${bad} was left as it was: the change added more than 10%. Ask for something gentler.` : 'applied';
+  store.set('plan', plan); saveCoach(); renderCoach();
+}
+$('#coachForm').onsubmit = async e => {
+  e.preventDefault();
+  const q = $('#coachQ').value.trim(); if (!q) return;
+  if (A) { const c = await A.config(); if (c.accounts && !A.current()) { afterSignIn = '#coach'; location.hash = '#account'; setStatus('#acctStatus', 'Sign in to chat with your coach.'); return; } }
+  const history = coach.map(m => ({ role: m.role, text: m.text + (m.changes && m.changes.length ? ` [Suggested changes: ${m.changes.map(c => `${c.date} ${c.type} ${c.km} km`).join('; ')}. Runner ${m.decided === 'applied' ? 'applied them' : m.decided === 'kept' ? 'kept the plan' : 'has not decided'}.]` : '') }));
+  coach.push({ role: 'me', text: q, t: Date.now() }); saveCoach(); $('#coachQ').value = ''; renderCoach();
+  $('#coachSend').disabled = true; setStatus('#coachStatus', 'Claude is thinking…');
+  try {
+    const h = { 'Content-Type': 'application/json' }, pass = String(store.get('pass', '') || ''); if (pass) h['X-Waymark-Pass'] = pass;
+    const t = A && await A.token(); if (t) h.Authorization = 'Bearer ' + t;
+    const res = await fetch('/api/coach', { method: 'POST', headers: h, body: JSON.stringify({ ...coachContext(), history, question: q }) });
+    let data = null; try { data = JSON.parse(await res.text()); } catch (err) {}
+    if (res.status === 401 && data && data.error === 'signin') { coach.pop(); saveCoach(); afterSignIn = '#coach'; location.hash = '#account'; setStatus('#acctStatus', 'Sign in to chat with your coach.'); return; }
+    if (!res.ok || !data || data.error) throw new Error((data && data.error) || 'Claude could not be reached.');
+    coach.push({ role: 'claude', text: data.answer, changes: data.changes || [], t: Date.now() }); saveCoach();
+    setStatus('#coachStatus', ''); renderCoach();
+    const last = $('#coachLog').lastElementChild; if (last) last.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  } catch (err) { setStatus('#coachStatus', err.message, true); }
+  $('#coachSend').disabled = false;
+};
+$('#coachQ').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && matchMedia('(hover:hover)').matches) { e.preventDefault(); $('#coachForm').requestSubmit(); } };
+$('#coachClear').onclick = e => {
+  const b = e.currentTarget; if (!b.dataset.armed) { b.dataset.armed = 1; b.textContent = 'Tap again to clear'; setTimeout(() => { delete b.dataset.armed; b.textContent = 'Clear chat'; }, 4000); return; }
+  coach = []; saveCoach(); renderCoach(); b.textContent = 'Clear chat'; delete b.dataset.armed;
+};
+
 // ---------- account ----------
 let lastView = '#';
 addEventListener('hashchange', () => { if (location.hash !== '#account') lastView = location.hash || '#'; });

@@ -75,6 +75,15 @@ input:focus-visible,button:focus-visible,a:focus-visible,textarea:focus-visible{
 .row{display:flex;gap:8px;flex-wrap:wrap}.row>*{flex:1}
 .filebtn{display:flex;align-items:center;justify-content:center;min-height:44px;padding:8px 14px;border-radius:10px;border:1px dashed var(--run);color:var(--run);cursor:pointer;font-weight:600;text-align:center}
 .card .status:empty{display:none}
+.coachbtn{display:grid;gap:2px;padding:14px 16px;border-radius:12px;background:var(--park);color:#fff;text-decoration:none}.coachbtn span{font-size:14px;opacity:.85}
+.topbtn{min-height:36px;padding:2px 0;background:none;border:0;color:#fff;opacity:.9;font-size:15px}
+.chat{display:grid;gap:10px}
+.msg{padding:10px 14px;border-radius:14px;font-size:15px;max-width:88%;white-space:pre-wrap}
+.msg.me{justify-self:end;background:var(--park);color:#fff;border-bottom-right-radius:4px}
+.msg.ai{justify-self:start;background:var(--panel);border:1px solid var(--line);border-bottom-left-radius:4px}
+.msg .steps{white-space:normal}
+.msg .row{margin-top:8px}
+.msg small{display:block;color:var(--sub);margin-top:6px}
 .side{display:grid;gap:12px;align-content:start}.side p{margin:0}.side .status:empty{display:none}
 .by{font-size:13px;color:var(--sub);text-align:center}
 [hidden]{display:none!important}
@@ -99,6 +108,8 @@ main{width:100%;max-width:1184px;margin:0 auto;padding:24px 32px 48px;gap:16px}
 #vSession #sAfter{grid-column:2;grid-row:1/span 2}
 #vSession #sSteps,#vSession #sRoute{grid-column:1}
 #vAccount main{max-width:520px}
+#vCoach main{max-width:760px}
+#vCoach .top{padding-inline:max(32px,calc((100vw - 696px)/2))}
 #vAccount .top{padding-inline:max(32px,calc((100vw - 456px)/2))}
 #vWeek .weeks{flex-wrap:wrap;overflow:visible}
 }
@@ -154,7 +165,7 @@ main{width:100%;max-width:1184px;margin:0 auto;padding:24px 32px 48px;gap:16px}
   <!-- 2. The week -->
   <section id="vWeek" hidden>
     <div class="top">
-      <div class="bar"><a href="/">‹ Routes</a><span style="display:flex;gap:18px"><a href="#account" class="acctLink" hidden>Sign in</a><a href="#setup">Goal</a></span></div>
+      <div class="bar"><a href="/">‹ Routes</a><span style="display:flex;gap:18px"><a href="#coach">Coach</a><a href="#account" class="acctLink" hidden>Sign in</a><a href="#setup">Goal</a></span></div>
       <span id="wkRace" style="font-size:14px;opacity:.9"></span>
       <h1 id="wkTitle"></h1>
       <div class="meta" id="wkMeta"></div>
@@ -165,6 +176,7 @@ main{width:100%;max-width:1184px;margin:0 auto;padding:24px 32px 48px;gap:16px}
       <div class="note" id="wkNote" hidden></div>
       <div id="dayList" style="display:grid;gap:8px"></div>
       <div class="side">
+        <a class="coachbtn" href="#coach"><b>Ask your coach</b><span>Questions about your training, or change your plan</span></a>
         <label class="filebtn" for="runFiles">Upload runs to tick them off</label>
         <input type="file" id="runFiles" multiple accept=".zip,.fit,.gpx,.tcx,.gz,.csv,.json" hidden>
         <p class="status" id="weekStatus" role="status"></p>
@@ -205,6 +217,25 @@ main{width:100%;max-width:1184px;margin:0 auto;padding:24px 32px 48px;gap:16px}
         <div id="fbOut" hidden style="margin-top:12px;display:grid;gap:8px"></div>
         <p class="status" id="sStatus" role="status"></p>
       </div>
+    </main>
+  </section>
+
+  <!-- Coach chat -->
+  <section id="vCoach" hidden>
+    <div class="top">
+      <div class="bar"><a id="coachBack" href="#">‹ Week</a><button type="button" id="coachClear" class="topbtn">Clear chat</button></div>
+      <h1>Your coach</h1>
+      <span style="font-size:15px;opacity:.92">Ask Claude about your training. It sees your plan and logged runs, and can suggest changes for you to accept.</span>
+    </div>
+    <main>
+      <div id="coachLog" class="chat" aria-live="polite"></div>
+      <div class="seg" id="coachIdeas"></div>
+      <form id="coachForm" class="card">
+        <textarea id="coachQ" rows="2" maxlength="800" placeholder="e.g. I can't run Thursday this week, can we move it?"></textarea>
+        <button class="primary" id="coachSend" style="width:100%;margin-top:8px">Send</button>
+        <p class="status" id="coachStatus" role="status"></p>
+      </form>
+      <p class="by">Claude sees your plan, run totals and this chat. Not your routes or location.</p>
     </main>
   </section>
 

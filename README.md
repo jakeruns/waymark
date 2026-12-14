@@ -39,6 +39,10 @@ Waymark covers London and Manchester (`public/cities.js`; the server's allowed a
 - `public/fitness.js` reads Garmin and Strava exports (zip, .fit, .gpx, .tcx) on the device to fill in km a week, longest run and easy pace. Only those totals are sent to Claude. Uploaded runs also tick off sessions.
 - Each session's "Find a route" opens the route finder with the run type, distance and workout set (`/?session=...`), and searches straight away if a start is saved.
 
+## Coach chat
+
+`#coach` on the plan page is a chat with Claude about your training (`netlify/functions/coach.mjs`, `/api/coach`, 40 messages a day per account). Claude sees the race, the block's weekly totals, the last two and next three weeks of sessions, logged run totals and the chat so far, and can propose changes to sessions from today onwards. The runner taps Update my plan; the browser refuses any change that makes a week more than 10% bigger or a long run more than 10% longer, and never touches race day. The chat is saved with the plan and syncs to the account.
+
 ## Accounts (optional)
 
 Set `SUPABASE_URL` and `SUPABASE_ANON_KEY` (the publishable key) in Netlify to turn on email sign-in.

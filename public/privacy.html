@@ -48,6 +48,7 @@ a{color:inherit}
     <li>runs you mark as done or upload: date, distance, time, pace and laps (not the GPS trace);</li>
     <li>your usual routes, only if you turn on syncing them;</li>
     <li>your favourite routes and usual pace;</li>
+    <li>your chat with the coach;</li>
     <li>a daily count of how often you used Claude features, so we can keep within fair-use limits.</li>
   </ul>
   <p>This is stored by Supabase in London and is locked so only you can read it. We keep it until you delete it or ask us to.</p>
@@ -58,7 +59,7 @@ a{color:inherit}
   <p>To suggest routes you already love, Waymark also reads the GPS tracks of your runs from the last 6 months, on your device, and keeps the routes you run again and again. Because these show where your runs start, they stay in your browser on this device. They are never sent to Claude. They only go to your account if you tick "Also sync my usual routes" on the account screen, and you can delete any of them from Favourites &amp; my routes.</p>
 
   <h2>Claude (AI) features</h2>
-  <p>Building a plan, "Ask Claude" and run feedback use Anthropic's Claude. When you use one, we send only what it needs: your plan settings and weekly totals, the route summary, or the run's totals and laps plus your upcoming sessions. Nothing is sent until you press the button. Anthropic does not use this data to train its models. Run feedback is off unless you ask for it.</p>
+  <p>Building a plan, "Ask Claude", the coach chat and run feedback use Anthropic's Claude. When you use one, we send only what it needs: your plan settings and weekly totals, the route summary, the run's totals and laps, or (for the coach) your plan, logged run totals and the chat so far. Never your routes or location. Nothing is sent until you press the button. Anthropic does not use this data to train its models. Run feedback is off unless you ask for it.</p>
 
   <h2>Garmin (coming soon)</h2>
   <p>If you choose to connect Garmin, Garmin will send us a summary of each new run (date, type, distance, time, pace, heart-rate summary, laps). We use it to tick off sessions in your plan and, only if you turn it on, for Claude feedback on that run. Garmin data is never used to train any AI model, never shared with other people, and is deleted when you disconnect Garmin or delete your data.</p>
