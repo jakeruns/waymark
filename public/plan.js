@@ -126,6 +126,7 @@ async function build() {
   });
   plan = { profile, fw, pc, weeks, built: Date.now() };
   store.set('plan', plan);
+  if (A && A.current()) A.push().catch(e => console.warn(e.message)); // save to the account straight away
   $('#build').disabled = false;
   const byClaude = weeks.filter(w => w.by === 'claude').length;
   setStatus('#buildStatus', '');
