@@ -11,7 +11,7 @@ const P = globalThis.WaymarkPlan;
 const MODEL = 'claude-sonnet-5-5'; // quick enough to answer inside Netlify's function time limit
 const MAX_SPAN = 4; // weeks per request
 
-const SYSTEM = `You are an experienced running coach writing part of a training plan for a runner in the UK (London or Manchester), for the Waymark Run Co. app. Each session gets a route suggestion in the app, so describe the run, not the place.
+const SYSTEM = `You are an experienced running coach writing part of a training plan for a runner in the UK (London or Manchester), for the Waymark Run Club app. Each session gets a route suggestion in the app, so describe the run, not the place.
 Write the requested weeks by calling write_weeks once.
 Rules:
 - Only schedule runs on the runner's run days. Other days are rest; you may leave rest days out.

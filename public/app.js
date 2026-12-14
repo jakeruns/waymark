@@ -1064,7 +1064,7 @@ function gpx(i, who) {
     const seg = sliceDist(r0.coords, r0.distance, sct.from, sct.to); if (seg.length < 2) return;
     [[seg[0], sct.label + ' start'], [seg[seg.length - 1], sct.label + ' end']].forEach(([c, nm]) => { wpts += `<wpt lat="${(+c[1]).toFixed(6)}" lon="${(+c[0]).toFixed(6)}"><name>${esc(nm)}</name><sym>Flag</sym></wpt>\n`; });
   });
-  const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Waymark Run Co." xmlns="http://www.topografix.com/GPX/1/1">\n<metadata><name>${esc(name)}</name></metadata>\n${wpts}<trk><name>${esc(name)}</name><type>running</type><trkseg>\n${pts}\n</trkseg></trk>\n</gpx>`;
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Waymark Run Club" xmlns="http://www.topografix.com/GPX/1/1">\n<metadata><name>${esc(name)}</name></metadata>\n${wpts}<trk><name>${esc(name)}</name><type>running</type><trkseg>\n${pts}\n</trkseg></trk>\n</gpx>`;
   download(xml, name.replace(/[^\w.-]+/g, '-').replace(/-+/g, '-') + '.gpx', 'application/gpx+xml');
 }
 
