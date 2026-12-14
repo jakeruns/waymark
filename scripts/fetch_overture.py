@@ -4,13 +4,14 @@ Writes segments.parquet (walkable ways), landuse.parquet (parks, commons, nature
 (canals, rivers) into the current directory. Then run build_network.py and build_spines.py.
 Needs pyarrow. Set HTTPS_PROXY if you are behind a proxy; otherwise it connects directly.
 """
-import os, time
+import os, sys, time
 import pyarrow.dataset as ds, pyarrow.fs as pfs, pyarrow.parquet as pq
 
 RELEASE = os.environ.get('OVERTURE_RELEASE', '2026-11-18.0')
 proxy = os.environ.get('HTTPS_PROXY')
 fs = pfs.S3FileSystem(anonymous=True, region='us-west-2', **({'proxy_options': proxy} if proxy else {}))
-B = dict(xmin=-0.42, xmax=0.12, ymin=51.38, ymax=51.69)  # Greater London, roughly
+sys.path.insert(0, os.path.dirname(__file__))
+from cities import B, CITY  # CITY=london|manchester
 
 
 def get(kind, cols, extra, out):

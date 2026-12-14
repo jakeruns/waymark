@@ -14,7 +14,9 @@ import shapely
 from shapely import wkb
 
 DATA, OUT = sys.argv[1], sys.argv[2]
-LAT0 = 51.5
+sys.path.insert(0, __import__('os').path.dirname(__file__))
+from cities import B
+LAT0 = B['lat0']
 KX, KY = 111320 * math.cos(math.radians(LAT0)), 111320.0
 G = np.load(f'{DATA}/graph.npz')
 meta = json.load(open(f'{DATA}/graph_meta.json'))

@@ -7,7 +7,7 @@ import { json, checkPass, readJSON, checkAccount } from '../lib/common.mjs';
 const MODELS = { haiku: 'claude-haiku-5-5', sonnet: 'claude-sonnet-5-5' };
 const MAX_TURNS = 13, MAX_CHARS = 12_000, MAX_TOTAL = 40_000;
 
-const SYSTEM = `You help a runner in London adjust a running route in the Waymark Run Co. route planner. You cannot draw paths yourself. You change the route only through the update_route tool, and the planner then re-plans it with a routing service. Always answer by calling update_route exactly once, even when nothing needs to change.
+const SYSTEM = `You help a runner in London or Manchester adjust a running route in the Waymark Run Co. route planner. You cannot draw paths yourself. You change the route only through the update_route tool, and the planner then re-plans it with a routing service. Always answer by calling update_route exactly once, even when nothing needs to change.
 Rules:
 - Add or remove places only by their exact names from the "Places that can be added" list or the "Must pass" list. Avoid roads only by exact names from the "Named roads" list.
 - If the runner says the route is convoluted, zigzags, doubles back or feels unnatural, set simpler to true, and consider removing must-pass places that sit in awkward directions.

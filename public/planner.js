@@ -12,7 +12,7 @@
     const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a[1])) * Math.cos(rad(b[1])) * Math.sin(dLng / 2) ** 2;
     return 2 * R * Math.asin(Math.sqrt(h));
   };
-  const KY = 111320, KX = 111320 * Math.cos(rad(51.5));
+  const KY = 111320;
   const LINK = 1.3;          // streets are ~30% longer than a straight line
   const SPINE_PIN = 35;      // metres a spine waypoint may move to find the path
   const MAX_WAYPOINTS = 48;  // ORS allows 50
@@ -44,7 +44,7 @@
     let best = { d: Infinity, s: 0, q: sp.pts[0] };
     for (let i = 1; i < sp.pts.length; i++) {
       const a = sp.pts[i - 1], b = sp.pts[i];
-      const ax = (a[0] - p[0]) * KX, ay = (a[1] - p[1]) * KY, bx = (b[0] - p[0]) * KX, by = (b[1] - p[1]) * KY;
+      const KX = 111320 * Math.cos(rad(p[1])), ax = (a[0] - p[0]) * KX, ay = (a[1] - p[1]) * KY, bx = (b[0] - p[0]) * KX, by = (b[1] - p[1]) * KY;
       const dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy;
       const t = L2 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / L2)) : 0;
       const d = Math.hypot(ax + t * dx, ay + t * dy);

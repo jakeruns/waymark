@@ -54,8 +54,9 @@ function overlapShare(coords) { // share of distance re-running ground already c
   }
   return tot ? rep / tot : 0;
 }
-const PARKS = [["Finsbury Park", 51.5696, -0.1034, 450], ["Clissold Park", 51.5615, -0.088, 250], ["Highbury Fields", 51.549, -0.103, 200], ["Springfield Park", 51.57, -0.059, 200], ["Victoria Park", 51.5365, -0.04, 600], ["London Fields", 51.542, -0.061, 180], ["Hackney Marshes", 51.556, -0.03, 500], ["Walthamstow Marshes", 51.572, -0.053, 400], ["Mile End Park", 51.518, -0.036, 250], ["Regent's Park", 51.5313, -0.157, 700], ["Primrose Hill", 51.539, -0.161, 250], ["Hampstead Heath", 51.56, -0.165, 900], ["Waterlow Park", 51.568, -0.145, 180], ["Highgate Wood", 51.577, -0.144, 250], ["Alexandra Park", 51.594, -0.128, 450], ["St James's Park", 51.5025, -0.134, 350], ["Green Park", 51.504, -0.142, 300], ["Hyde Park", 51.5075, -0.165, 700], ["Kensington Gardens", 51.5065, -0.179, 550], ["Holland Park", 51.503, -0.204, 300], ["Battersea Park", 51.479, -0.157, 500], ["Clapham Common", 51.461, -0.145, 550], ["Wandsworth Common", 51.456, -0.172, 450], ["Burgess Park", 51.483, -0.083, 450], ["Southwark Park", 51.495, -0.055, 300], ["Greenwich Park", 51.477, 0.0, 500], ["Brockwell Park", 51.452, -0.106, 400], ["Richmond Park", 51.443, -0.275, 2000], ["Bishops Park", 51.47, -0.215, 250], ["Coram's Fields & Russell Sq", 51.523, -0.122, 150]];
-const CORRIDORS = [{"name": "Regent's Canal", "pts": [[51.522, -0.184], [51.535, -0.155], [51.541, -0.146], [51.536, -0.125], [51.532, -0.097], [51.53638, -0.07523], [51.53555, -0.0619], [51.53629, -0.04378], [51.525, -0.034], [51.513, -0.037]]}, {"name": "River Lea towpath", "pts": [[51.54426, -0.02209], [51.55479, -0.03333], [51.56395, -0.04682], [51.57012, -0.05576], [51.586, -0.0567]]}, {"name": "Thames Embankment", "pts": [[51.51141, -0.10496], [51.51087, -0.11301], [51.50697, -0.12194], [51.50271, -0.12345], [51.493, -0.126], [51.486, -0.138], [51.484, -0.163]]}, {"name": "South Bank", "pts": [[51.504, -0.075], [51.507, -0.088], [51.508, -0.099], [51.506, -0.117], [51.496, -0.12]]}, {"name": "New River Path", "pts": [[51.56153, -0.08541], [51.55282, -0.08739], [51.54327, -0.09076]]}, {"name": "Parkland Walk", "pts": [[51.57111, -0.10771], [51.57421, -0.12202], [51.57547, -0.14036]]}, {"name": "Thames Path (Putney\u2013Barnes)", "pts": [[51.467, -0.213], [51.488, -0.229], [51.47221, -0.25308]]}];
+// Parks and green corridors of the current city (public/cities.js); switched when the start moves city.
+const { CITIES, cityOf } = window.WaymarkCities;
+let city = cityOf(store.get('start', null)) || 'london', PARKS = CITIES[city].parks, CORRIDORS = CITIES[city].corridors;
 
 // ---------- green metrics ----------
 const GREEN_W = { low: 20, med: 55, high: 100 };
@@ -157,8 +158,13 @@ function viaOptions() { // nearest canal/river stretches and parks to offer as "
 }
 // ---------- spine-first loops (public/planner.js + public/data/green.json) ----------
 let greenNet = null, greenG = null;
-async function greenData() { // London's towpaths, river paths and park laps, traced from OpenStreetMap
-  if (!greenNet) greenNet = fetch('/data/green.json').then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+function useCity(p) { // switch parks, corridors and green data when the start is in another city
+  const k = cityOf(p); if (!k || k === city) return k;
+  city = k; PARKS = CITIES[k].parks; CORRIDORS = CITIES[k].corridors; greenNet = null; greenG = null;
+  return k;
+}
+async function greenData() { // the city's towpaths, river paths and park laps, traced from OpenStreetMap
+  if (!greenNet) greenNet = fetch(CITIES[city].data).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
     .then(g => (greenG = window.WaymarkPlanner.prepare(g))).catch(e => { greenNet = null; throw e; });
   return greenNet;
 }
@@ -208,7 +214,7 @@ async function parkOutline(p) { // real park boundary from OpenStreetMap (Nomina
   const k = 'outline_' + p.name, cached = store.get(k, null);
   if (cached) return cached;
   try {
-    const d = await getJSON(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=3&polygon_geojson=1&polygon_threshold=0.00002&countrycodes=gb&q=${encodeURIComponent(p.name + ', London')}`);
+    const d = await getJSON(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=3&polygon_geojson=1&polygon_threshold=0.00002&countrycodes=gb&q=${encodeURIComponent(p.name + ', ' + CITIES[city].name)}`);
     for (const x of d) {
       const g = x.geojson; if (!g || !/Polygon/.test(g.type)) continue;
       const rings = g.type === 'Polygon' ? [g.coordinates[0]] : g.coordinates.map(pl => pl[0]);
@@ -747,7 +753,7 @@ function score(r, target) {
   if (r.green >= 0.2) why.push(`${pct(r.green)} in parks or by water`);
   if (r.off >= 0.25 && r.green < 0.2) why.push(`${pct(r.off)} on footpaths`);
   if (state.type === 'hills') why.push(`${Math.round(r.ascent)} m of climbing`);
-  else if (climb < 3) why.push('very flat'); else if (climb > 8) why.push('hilly for London');
+  else if (climb < 3) why.push('very flat'); else if (climb > 8) why.push('hilly for ' + CITIES[city].name);
   if (r.main < 0.1) why.push('few main roads'); else if (r.main > 0.3) why.push(`${pct(r.main)} on main roads`);
   if (r.nat) { if (state.type === 'tempo' || r.nat.sharpPerKm > 2) why.push(`${r.nat.sharpPerKm.toFixed(1)} sharp turns per km`); } // path junctions aren't turns
   else if (state.type === 'tempo' || turnsKm > 4.5) why.push(`${turnsKm.toFixed(1)} turns per km`);
@@ -797,6 +803,7 @@ function drawMarkers() {
 }
 function setStart(p, label) {
   setStatus('');
+  if (!useCity(p)) setStatus('Waymark covers London and Manchester. Routes elsewhere will be refused, sorry.', true);
   state.start = p; store.set('start', p);
   $('#startTxt').textContent = `Start: ${label} (${p[0].toFixed(4)}, ${p[1].toFixed(4)})`;
   drawMarkers(); if (map) map.setView(p, Math.max(map.getZoom(), 14));
@@ -1400,12 +1407,12 @@ async function search(q, set) {
     }
   } catch (e) { /* fall through to place search */ }
   try {
-    const u = 'https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&countrycodes=gb&viewbox=-0.56,51.70,0.33,51.28&q=' + encodeURIComponent(q);
+    const b = CITIES[city].box, u = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&countrycodes=gb&viewbox=${b[0]},${b[3]},${b[2]},${b[1]}&q=` + encodeURIComponent(q);
     const d = await getJSON(u);
     if (d[0]) { set([+d[0].lat, +d[0].lon], d[0].display_name.split(',').slice(0, 2).join(',')); return; }
   } catch (e) { /* try ORS */ }
   try {
-    const d = await api('/geocode?text=' + encodeURIComponent(q), { method: 'GET' }, 'place search'); const f = d.features && d.features[0];
+    const d = await api('/geocode?city=' + city + '&text=' + encodeURIComponent(q), { method: 'GET' }, 'place search'); const f = d.features && d.features[0];
     if (f) { set([f.geometry.coordinates[1], f.geometry.coordinates[0]], f.properties.label || q); return; }
   } catch (e) {}
   setStatus('No match found. Try a full postcode (e.g. SW11 1AA) or tap the map.', true);
@@ -1478,7 +1485,7 @@ state.favs = cleanFavs(store.get('favs', []));
 if (location.hash.length > 3) {
   try {
     const r = routeFromLink(location.hash);
-    if (r) { state.results = [r]; state.sel = 0; state.view = 'find'; setStatus('Someone shared this route with you. Save it to keep it.'); }
+    if (r) { useCity(r.start); state.results = [r]; state.sel = 0; state.view = 'find'; setStatus('Someone shared this route with you. Save it to keep it.'); }
   } catch (e) { setStatus('That share link is damaged. Ask for it again.', true); }
   history.replaceState(null, '', location.pathname + location.search);
 }

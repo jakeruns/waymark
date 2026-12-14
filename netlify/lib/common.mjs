@@ -23,9 +23,14 @@ export async function readJSON(req, maxBytes) {
 
 // Waymark only plans runs in and around London, so the server keys only route there.
 // Roughly the South East: Reading to Southend, Luton to Gatwick.
-export const AREA = { minLat: 51.0, maxLat: 52.0, minLng: -1.2, maxLng: 0.9 };
-export const inArea = ([lng, lat]) =>
-  Number.isFinite(lng) && Number.isFinite(lat) && lat >= AREA.minLat && lat <= AREA.maxLat && lng >= AREA.minLng && lng <= AREA.maxLng;
+// The cities Waymark plans routes in (generous boxes, so suburbs and long runs out of town still work).
+export const AREAS = [
+  { name: 'London', minLat: 51.0, maxLat: 52.0, minLng: -1.2, maxLng: 0.9, focus: [51.5072, -0.1276] },
+  { name: 'Manchester', minLat: 53.2, maxLat: 53.75, minLng: -2.75, maxLng: -1.8, focus: [53.4808, -2.2426] }
+];
+export const AREA = AREAS[0];
+export const areaOf = ([lng, lat]) => AREAS.find(A => lat >= A.minLat && lat <= A.maxLat && lng >= A.minLng && lng <= A.maxLng) || null;
+export const inArea = ([lng, lat]) => Number.isFinite(lng) && Number.isFinite(lat) && !!areaOf([lng, lat]);
 
 // ---------- accounts (Supabase) ----------
 // Set SUPABASE_URL and SUPABASE_ANON_KEY in Netlify to turn accounts on. Then Claude features need

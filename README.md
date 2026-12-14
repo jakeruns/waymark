@@ -28,6 +28,8 @@ python3 ../scripts/build_network.py .
 python3 ../scripts/build_spines.py . ../public/data/green.json
 ```
 
+Waymark covers London and Manchester (`public/cities.js`; the server's allowed areas are in `netlify/lib/common.mjs`). For Manchester, run the same three steps in a fresh folder with `CITY=manchester` in front of each, writing `../public/data/green-manchester.json`. A new city needs an entry in `scripts/cities.py`, `public/cities.js` and `AREAS`.
+
 ## Training plans
 
 `/plan.html` builds a plan up to race day (6 to 24 weeks) for a 5K, 10K, half or marathon.

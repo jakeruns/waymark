@@ -15,7 +15,9 @@ from shapely.geometry import LineString
 from shapely.ops import substring
 
 DATA = sys.argv[1]
-LAT0 = 51.5
+sys.path.insert(0, __import__('os').path.dirname(__file__))
+from cities import B
+LAT0 = B['lat0']
 KX, KY = 111320 * math.cos(math.radians(LAT0)), 111320.0
 
 
@@ -102,6 +104,11 @@ near = water_tree.query(mids, predicate='dwithin', distance=30)
 bywater = np.zeros(len(E_u), dtype=bool); bywater[near[0]] = True
 footway_side = np.array([CLS[c] == 'footway' and s for c, s in zip(E_cls, E_side)])  # e.g. the Embankment pavement
 green[bywater & (pathlike | footway_side)] = 2
+# named off-road trails (old railway lines, greenways) count as park-like green
+if B.get('trails'):
+    trail = np.array([any(t in n for t in B['trails']) for n in E_name])
+    green[(green == 0) & trail & pathlike] = 1
+    print('trail edges', int((trail & pathlike).sum()))
 # the name of the water each towpath edge runs beside
 wname = [''] * len(E_u)
 for e, w in zip(near[0], near[1]):

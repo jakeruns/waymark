@@ -1,12 +1,11 @@
 // Proxy for OpenRouteService (routing and place search). The ORS key stays here, never in the browser.
 // Env: ORS_API_KEY (required), WAYMARK_PASSCODE (optional).
-import { json, checkPass, readJSON, inArea } from '../lib/common.mjs';
+import { json, checkPass, readJSON, inArea, AREAS } from '../lib/common.mjs';
 
 const ORS = 'https://api.heigit.org/openrouteservice';
 const PELIAS = 'https://api.heigit.org/pelias/v1/search';
 const ALLOWED_PATHS = new Set(['/v2/directions/foot-walking/geojson']);
 const MAX_WAYPOINTS = 50;
-const LONDON = [51.5072, -0.1276];
 
 // Only the fields the app sends are passed on, so the key can't be used for anything else.
 function cleanBody(b) {
@@ -54,7 +53,8 @@ export default async (req) => {
   if (url.pathname.endsWith('/geocode')) {
     const text = (url.searchParams.get('text') || '').trim().slice(0, 200);
     if (!text) return json({ error: 'Missing search text' }, 400);
-    const u = `${PELIAS}?api_key=${encodeURIComponent(key)}&text=${encodeURIComponent(text)}&boundary.country=GB&focus.point.lat=${LONDON[0]}&focus.point.lon=${LONDON[1]}&size=1`;
+    const city = AREAS.find(A => A.name.toLowerCase() === (url.searchParams.get('city') || '').toLowerCase()) || AREAS[0];
+    const u = `${PELIAS}?api_key=${encodeURIComponent(key)}&text=${encodeURIComponent(text)}&boundary.country=GB&focus.point.lat=${city.focus[0]}&focus.point.lon=${city.focus[1]}&size=1`;
     try { return await relay(await fetch(u)); } catch { return json({ error: 'Place search is unreachable' }, 502); }
   }
 
@@ -62,7 +62,7 @@ export default async (req) => {
   let msg; try { msg = await readJSON(req, 400_000); } catch (e) { return json({ error: e.message }, e.status || 400); }
   if (!ALLOWED_PATHS.has(msg.path)) return json({ error: 'Unsupported routing request' }, 400);
   const body = cleanBody(msg.body);
-  if (!body) return json({ error: 'Waymark only plans routes in and around London.' }, 400);
+  if (!body) return json({ error: 'Waymark only plans routes in and around London and Manchester.' }, 400);
   try {
     return await relay(await fetch(ORS + msg.path, {
       method: 'POST',

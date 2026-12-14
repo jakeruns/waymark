@@ -23,10 +23,15 @@ test('ors: routes in London with the server key, and drops unknown options', asy
   assert.deepEqual(sent.body.options.avoid_features, ['ferries']);
 });
 
-test('ors: refuses routes outside London and other API paths', async () => {
+test('ors: refuses routes outside the cities and other API paths', async () => {
   assert.equal((await ors(post('/api/ors', { ...route, body: { coordinates: [[2.35, 48.85], [2.36, 48.86]] } }))).status, 400);
   assert.equal((await ors(post('/api/ors', { ...route, path: '/v2/matrix/driving-car' }))).status, 400);
   assert.equal(log.length, 0);
+});
+
+test('ors: routes in Manchester too', async () => {
+  const res = await ors(post('/api/ors', { ...route, body: { ...route.body, coordinates: [[-2.231, 53.416], [-2.24, 53.42]] } }));
+  assert.equal(res.status, 200);
 });
 
 test('ors: geocode passes the key server-side only', async () => {
