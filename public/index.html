@@ -203,10 +203,12 @@ textarea{flex:1;min-height:56px;padding:10px 12px;border:1px solid var(--line);b
     <section>
       <div class="seg" id="views"></div>
       <div class="row" id="favTools" hidden style="margin-top:8px;flex-wrap:wrap">
+        <label class="sub" style="margin:0"><input type="file" id="mineFiles" multiple accept=".zip,.fit,.gpx,.tcx,.gz" hidden><span role="button" tabindex="0" id="mineBtn" style="display:inline-flex;align-items:center;min-height:44px;padding:8px 14px;border:1px dashed var(--run);border-radius:10px;color:var(--run);font-weight:600;cursor:pointer">Find my usual routes</span></label>
         <button type="button" id="exportFavs">Export favourites</button>
         <label class="sub" style="margin:0"><input type="file" id="importFavs" accept=".json,application/json" hidden><span role="button" tabindex="0" id="importBtn" style="display:inline-flex;align-items:center;min-height:44px;padding:8px 14px;border:1px solid var(--line);border-radius:10px;background:var(--chip);color:var(--ink);cursor:pointer">Import</span></label>
       </div>
     </section>
+    <p class="sub" id="mineHint" hidden>Pick your Garmin or Strava export (or some .fit / .gpx runs). Waymark reads the last 6 months on this device and keeps the routes you run again and again. Nothing is uploaded.</p>
     <section id="results" style="margin-top:4px"></section>
     <section id="adjust" hidden>
       <label class="h">Adjust this route <span class="sub" style="margin:0">re-plans, staying close to it</span></label>
@@ -251,6 +253,8 @@ textarea{flex:1;min-height:56px;padding:10px 12px;border:1px solid var(--line);b
 <script src="/account.js"></script>
 <script src="/planner.js"></script>
 <script src="/cities.js"></script>
+<script src="/fitness.js"></script>
+<script src="/routes.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

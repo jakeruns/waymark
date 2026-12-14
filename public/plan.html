@@ -138,7 +138,7 @@ main{width:100%;max-width:1184px;margin:0 auto;padding:24px 32px 48px;gap:16px}
         </div>
         <label class="filebtn" style="margin-top:12px" for="fitFiles">Fill these in from a Garmin or Strava export</label>
         <input type="file" id="fitFiles" multiple accept=".zip,.fit,.gpx,.tcx,.gz,.csv,.json" hidden>
-        <p class="sub">Garmin: Account, Data management, Export your data. Strava: Settings, My account, Download your data. Or pick a few recent .fit or .gpx runs. Files are read on your device; only the three totals go to Claude.</p>
+        <p class="sub">Garmin: Account, Data management, Export your data. Strava: Settings, My account, Download your data. Or pick a few recent .fit or .gpx runs. Files are read on your device; only the three totals go to Claude. Waymark also spots routes you run often, to suggest them first.</p>
         <p class="status" id="fitStatus" role="status"></p>
       </div>
       <div class="card">
@@ -235,6 +235,7 @@ main{width:100%;max-width:1184px;margin:0 auto;padding:24px 32px 48px;gap:16px}
         <p style="margin:0" id="acctEmailTxt"></p>
         <p class="sub">Your plan, ticked-off runs and favourite routes are saved to your account and sync to any device you sign in on.</p>
         <div class="row" style="margin-top:12px"><button type="button" id="syncNow">Sync now</button><button type="button" id="signOut">Sign out</button></div>
+        <label class="sub" style="display:flex;gap:10px;align-items:flex-start;margin-top:14px"><input type="checkbox" id="syncMine" style="width:20px;height:20px;margin-top:2px;flex:none"><span>Also sync <b id="mineCount">0</b> usual routes found in your runs. They show where you start from, so they stay on this device unless you tick this.</span></label>
         <p class="status" id="syncStatus" role="status"></p>
         <p class="sub" style="margin-top:14px"><button type="button" id="delSaved" class="linkish">Delete my saved data</button> removes your plan and runs from your account. This device keeps its copy and you are signed out.</p>
       </div>
@@ -246,6 +247,8 @@ main{width:100%;max-width:1184px;margin:0 auto;padding:24px 32px 48px;gap:16px}
 <script src="/account.js"></script>
 <script src="/plan-core.js"></script>
 <script src="/fitness.js"></script>
+<script src="/cities.js"></script>
+<script src="/routes.js"></script>
 <script src="/plan.js"></script>
 </body>
 </html>

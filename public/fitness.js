@@ -45,7 +45,9 @@
         if (id === 1) { let y = x + 4; if (usize === 0xffffffff) { usize = Number(c.getBigUint64(y, true)); y += 8; } if (csize === 0xffffffff) { csize = Number(c.getBigUint64(y, true)); y += 8; } if (off === 0xffffffff) off = Number(c.getBigUint64(y, true)); }
         x += 4 + len;
       }
-      out.push({ name, method, csize, usize, off });
+      const dt = c.getUint16(p + 12, true), dd = c.getUint16(p + 14, true); // DOS time and date
+      const mtime = Date.UTC(1980 + (dd >> 9), ((dd >> 5) & 15) - 1, dd & 31, dt >> 11, (dt >> 5) & 63, (dt & 31) * 2);
+      out.push({ name, method, csize, usize, off, mtime });
       p += 46 + nlen + xlen + clen;
     }
     const read = async e => {
@@ -56,13 +58,19 @@
       if (e.method === 8) return inflate(raw, 'deflate-raw');
       throw new Error('Unsupported zip compression');
     };
-    return out.filter(e => !e.name.endsWith('/')).map(e => ({ name: e.name, size: e.usize, read: () => read(e) }));
+    return out.filter(e => !e.name.endsWith('/')).map(e => ({ name: e.name, size: e.usize, mtime: e.mtime, read: () => read(e) }));
   }
 
   // ---------- formats ----------
   const hav = (a, b) => { const R = 6371000, r = d => d * Math.PI / 180, dLat = r(b[0] - a[0]), dLng = r(b[1] - a[1]); const h = Math.sin(dLat / 2) ** 2 + Math.cos(r(a[0])) * Math.cos(r(b[0])) * Math.sin(dLng / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(h)); };
 
-  function parseGPX(text, name) {
+  // Thin a GPS track to a point every ~20 m: [[lng, lat, elevation or null], ...]
+  function thin(pts) {
+    const out = []; let last = null;
+    for (const q of pts) { if (!last || hav(last, q) >= 20) { out.push([+q[1].toFixed(5), +q[0].toFixed(5), q[3] == null || !Number.isFinite(q[3]) ? null : Math.round(q[3] * 10) / 10]); last = q; } }
+    return out;
+  }
+  function parseGPX(text, name, wantTrack) {
     const type = (/<type>([^<]*)<\/type>/i.exec(text) || [])[1] || '';
     if (type && NOT_RUN.test(type) && !RUN.test(type)) return [];
     const pts = [];
@@ -71,7 +79,8 @@
     while ((m = re.exec(text))) {
       const lat = +(m[1] ?? m[5]), lon = +(m[2] ?? m[4]), inner = m[3] ?? m[6] ?? '';
       const t = Date.parse((/<time>([^<]+)<\/time>/.exec(inner) || [])[1]);
-      pts.push([lat, lon, t]);
+      const ele = parseFloat((/<ele>([^<]+)<\/ele>/.exec(inner) || [])[1]);
+      pts.push([lat, lon, t, ele]);
     }
     if (pts.length < 2) return [];
     let d = 0, moving = 0;
@@ -82,10 +91,10 @@
     }
     const t0 = pts[0][2], t1 = pts[pts.length - 1][2];
     const sec = moving || (t1 - t0) / 1000;
-    return Number.isFinite(t0) && sec > 0 ? [{ t: t0, km: d / 1000, sec, name }] : [];
+    return Number.isFinite(t0) && sec > 0 ? [{ t: t0, km: d / 1000, sec, name, ...(wantTrack ? { pts: thin(pts) } : {}) }] : [];
   }
 
-  function parseTCX(text, name) {
+  function parseTCX(text, name, wantTrack) {
     const out = [];
     for (const a of text.match(/<Activity\b[\s\S]*?<\/Activity>/g) || []) {
       const sport = (/Sport="([^"]*)"/.exec(a) || [])[1] || '';
@@ -97,19 +106,28 @@
         const ls = +((/<TotalTimeSeconds>([\d.]+)</.exec(head) || [])[1] || 0), lk = +((/<DistanceMeters>([\d.]+)</.exec(head) || [])[1] || 0) / 1000;
         sec += ls; km += lk; if (lk > 0 && ls > 0) laps.push([+lk.toFixed(3), +ls.toFixed(1)]);
       }
-      if (Number.isFinite(t) && km > 0 && sec > 0) out.push({ t, km, sec, name, ...(laps.length > 1 ? { laps: laps.slice(0, 40) } : {}) });
+      let pts;
+      if (wantTrack) {
+        pts = [];
+        for (const m of a.matchAll(/<Trackpoint>[\s\S]*?<\/Trackpoint>/g)) {
+          const la = parseFloat((/<LatitudeDegrees>([^<]+)</.exec(m[0]) || [])[1]), ln = parseFloat((/<LongitudeDegrees>([^<]+)</.exec(m[0]) || [])[1]);
+          if (Number.isFinite(la) && Number.isFinite(ln)) pts.push([la, ln, null, parseFloat((/<AltitudeMeters>([^<]+)</.exec(m[0]) || [])[1])]);
+        }
+        pts = thin(pts);
+      }
+      if (Number.isFinite(t) && km > 0 && sec > 0) out.push({ t, km, sec, name, ...(laps.length > 1 ? { laps: laps.slice(0, 40) } : {}), ...(pts ? { pts } : {}) });
     }
     return out;
   }
 
   // FIT: reads the session summary (message 18): start time, sport, timer time, distance.
-  function parseFIT(bytes, name) {
+  function parseFIT(bytes, name, wantTrack) {
     const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     if (bytes.length < 14) return [];
     const hlen = bytes[0];
     if (String.fromCharCode(bytes[8], bytes[9], bytes[10], bytes[11]) !== '.FIT') return [];
     const end = Math.min(bytes.length, hlen + dv.getUint32(4, true));
-    const defs = {}, out = [], laps = [];
+    const defs = {}, out = [], laps = [], track = [];
     let p = hlen;
     const readField = (pos, size, base, little) => {
       if (size === 1) return bytes[pos];
@@ -138,12 +156,18 @@
       }
     }
     if (out.length === 1 && laps.length > 1) out[0].laps = laps.slice(0, 40);
+    if (wantTrack && out.length === 1) out[0].pts = thin(track);
     return out;
     function dataMsg(def, pos) {
       const v = {};
       let q = pos;
-      for (const f of def.fields) { if (def.gnum === 18 || def.gnum === 19) v[f.num] = readField(q, f.size, f.base, def.little); q += f.size; }
+      const want = def.gnum === 18 || def.gnum === 19 || (wantTrack && def.gnum === 20);
+      for (const f of def.fields) { if (want) v[f.num] = readField(q, f.size, f.base, def.little); q += f.size; }
       q += def.dev;
+      if (def.gnum === 20 && v[0] != null && v[1] != null && v[0] !== 0x7fffffff && v[1] !== 0x7fffffff) { // a GPS record (semicircles)
+        const k = 180 / 2147483648, alt = v[78] != null && v[78] !== 0xffffffff ? v[78] / 5 - 500 : v[2] != null && v[2] !== 0xffff ? v[2] / 5 - 500 : null;
+        track.push([(v[0] | 0) * k, (v[1] | 0) * k, null, alt]);
+      }
       if (def.gnum === 19 && v[9] != null && v[9] !== 0xffffffff && v[8] != null && v[8] !== 0xffffffff && v[9] > 0) laps.push([+(v[9] / 100000).toFixed(3), +(v[8] / 1000).toFixed(1)]);
       if (def.gnum === 18) {
         const sport = v[5], dist = v[9], time = v[8] ?? v[7], start = v[2];
@@ -253,5 +277,44 @@
       .sort((a, b) => b.t - a.t);
   }
 
-  root.WaymarkFitness = { readFiles, parseGPX, parseTCX, parseFIT, parseStravaCSV, parseGarminJSON, csvRows, zipEntries };
+  // GPS tracks of runs since `since` (ms), for spotting the routes someone runs again and again.
+  // Exports hold thousands of files, so zip entries older than `since` are skipped by their date.
+  async function readTracks(files, since, progress) {
+    const out = [], todo = [];
+    const add = async (name, bytes) => { try { for (const r of await trackBytes(name, bytes)) if (r.t >= since && r.pts && r.pts.length >= 20) out.push(r); } catch (e) { /* skip */ } };
+    async function trackBytes(name, bytes) {
+      const lower = name.toLowerCase();
+      if (lower.endsWith('.gz')) return trackBytes(name.slice(0, -3), await inflate(bytes, 'gzip'));
+      if (lower.endsWith('.fit')) return parseFIT(bytes, name, true);
+      if (lower.endsWith('.gpx')) return parseGPX(new TextDecoder().decode(bytes), name, true);
+      if (lower.endsWith('.tcx')) return parseTCX(new TextDecoder().decode(bytes).trim(), name, true);
+      return [];
+    }
+    async function walkZip(blob, depth) {
+      const entries = await zipEntries(blob);
+      const dates = new Set(entries.map(e => Math.round(e.mtime / 864e5)));
+      const datesMean = dates.size > 3; // an export written in one go stamps every file with the same date
+      for (const e of entries) {
+        const b = e.name.split('/').pop().toLowerCase();
+        if (/wellness|monitor|sleep|metrics/i.test(e.name)) continue;
+        if (b.endsWith('.zip') && depth < 2) { await walkZip(new Blob([await e.read()]), depth + 1); continue; }
+        if (!/\.(fit|gpx|tcx)(\.gz)?$/.test(b)) continue;
+        if (datesMean && e.mtime < since - 7 * 864e5) continue;
+        todo.push(e);
+      }
+    }
+    for (const f of files) {
+      if (f.name.toLowerCase().endsWith('.zip')) await walkZip(f, 0);
+      else await add(f.name, new Uint8Array(await f.arrayBuffer()));
+    }
+    const list = todo.sort((a, b) => b.mtime - a.mtime).slice(0, 800);
+    for (let i = 0; i < list.length; i++) {
+      await add(list[i].name, await list[i].read());
+      if (progress && i % 25 === 0) progress(i, list.length);
+    }
+    const seen = new Set();
+    return out.filter(a => { const k = Math.round(a.t / 60000); if (seen.has(k)) return false; seen.add(k); return true; }).sort((a, b) => b.t - a.t);
+  }
+
+  root.WaymarkFitness = { readTracks, readFiles, parseGPX, parseTCX, parseFIT, parseStravaCSV, parseGarminJSON, csvRows, zipEntries };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

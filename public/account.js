@@ -5,6 +5,9 @@
   const SESSION = 'rf_session';
   // What follows you between devices (localStorage keys without the rf_ prefix).
   const SYNCED = ['plan', 'planDone', 'planSetup', 'planRuns', 'pace', 'favs'];
+  // "Your routes" (from GPS tracks, so they show where someone lives) only sync when the runner turns it on.
+  const MINE = ['myRoutes', 'myRoutesGone', 'syncMyRoutes'];
+  const keys = remote => localStorage.getItem('rf_syncMyRoutes') === 'true' || (remote && remote.syncMyRoutes === 'true') ? SYNCED.concat(MINE) : SYNCED;
   let cfg = null, cfgP = null, refreshing = null;
   const listeners = new Set();
 
@@ -62,7 +65,7 @@
   }
 
   // ---------- sync ----------
-  function snapshot() { const o = {}; for (const k of SYNCED) { const v = localStorage.getItem('rf_' + k); if (v !== null) o[k] = v; } return o; }
+  function snapshot() { const o = {}; for (const k of keys()) { const v = localStorage.getItem('rf_' + k); if (v !== null) o[k] = v; } return o; }
   function hash(str) { let h = 2166136261; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36) + ':' + str.length; }
   const snapHash = () => hash(JSON.stringify(snapshot()));
   async function rest(method, body) {
@@ -93,7 +96,7 @@
     // Take the account's copy when it changed elsewhere and this device has no unsent edits, or when
     // this device has never synced (signing in on a new phone brings your plan with you).
     if (remoteNewer && (!localChanged || !hasLocal || lastRemote === null)) {
-      for (const k of SYNCED) { const v = remote.data && remote.data[k]; if (typeof v === 'string') localStorage.setItem('rf_' + k, v); else localStorage.removeItem('rf_' + k); }
+      for (const k of keys(remote.data)) { const v = remote.data && remote.data[k]; if (typeof v === 'string') localStorage.setItem('rf_' + k, v); else localStorage.removeItem('rf_' + k); }
       localStorage.setItem('rf_syncSnap', snapHash()); localStorage.setItem('rf_syncRemoteAt', remote.updated_at);
       return 'pulled';
     }

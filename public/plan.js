@@ -71,7 +71,9 @@ $('#fitFiles').onchange = async e => {
     if (fit.easy) setup.easy = fit.easy;
     saveSetup(); renderSetup();
     $('#fitSrc').textContent = 'from your export';
-    setStatus('#fitStatus', `From ${fit.runs} runs, ${niceDate(fit.from)} to ${niceDate(fit.to)}.` + (fit.stale ? ' Your latest run is a while ago, so adjust these if you have done less since.' : ' Adjust them if they look off.'));
+    const msg = `From ${fit.runs} runs, ${niceDate(fit.from)} to ${niceDate(fit.to)}.` + (fit.stale ? ' Your latest run is a while ago, so adjust these if you have done less since.' : ' Adjust them if they look off.');
+    setStatus('#fitStatus', msg);
+    learnRoutes(files, t => setStatus('#fitStatus', msg + ' ' + t));
   } catch (err) { setStatus('#fitStatus', 'Could not read that file: ' + err.message, true); }
 };
 
@@ -190,9 +192,22 @@ $('#runFiles').onchange = async e => {
     runs = [...acts, ...runs]; saveRuns();
     const n = autoTick(acts);
     route();
-    setStatus('#weekStatus', n ? `Ticked off ${n} run${n > 1 ? 's' : ''} from your upload.` : acts.length ? 'Read your runs, but none were on planned run days so far.' : 'No runs found in that file.', !acts.length);
+    const msg = n ? `Ticked off ${n} run${n > 1 ? 's' : ''} from your upload.` : acts.length ? 'Read your runs, but none were on planned run days so far.' : 'No runs found in that file.';
+    setStatus('#weekStatus', msg, !acts.length);
+    if (acts.length) learnRoutes(files, t => setStatus('#weekStatus', msg + ' ' + t));
   } catch (err) { setStatus('#weekStatus', 'Could not read that file: ' + err.message, true); }
 };
+
+// Spot the routes this runner does again and again (last 6 months of GPS tracks, read on this device).
+async function learnRoutes(files, say) {
+  const W = window.WaymarkRoutes; if (!W || !F.readTracks) return;
+  try {
+    say('Looking for your usual routes…');
+    const tracks = await F.readTracks(files, Date.now() - 183 * 864e5, (i, n) => say(`Looking for your usual routes… ${i} of ${n}`));
+    const found = W.learn(tracks); W.merge(found);
+    say(found.length ? `Found ${found.length} route${found.length > 1 ? 's' : ''} you run regularly. Route search will suggest them first.` : tracks.length ? 'No repeated routes in the last 6 months.' : '');
+  } catch (e) { say(''); }
+}
 
 // ---------- 3. session ----------
 const ROUTE_WHY = {
@@ -360,6 +375,7 @@ function renderAccount() {
   $('#acctOut').hidden = !!s; $('#acctIn').hidden = !s;
   $('#acctTitle').textContent = s ? 'Your account' : 'Sign in';
   if (s) $('#acctEmailTxt').textContent = s.email || '';
+  if (window.WaymarkRoutes) { $('#syncMine').checked = WaymarkRoutes.syncOn(); $('#mineCount').textContent = WaymarkRoutes.load().length; }
 }
 async function renderAcctLinks() {
   const c = await A.config(), s = A.current();
@@ -388,6 +404,7 @@ if (A) {
     try { await A.deleteSaved(); await A.signOut(); renderAccount(); renderAcctLinks(); setStatus('#acctStatus', 'Deleted from your account and signed out. This device still has its copy.'); }
     catch (err) { setStatus('#syncStatus', err.message, true); }
   };
+  $('#syncMine').onchange = e => { WaymarkRoutes.setSync(e.target.checked); A.push().catch(() => {}); setStatus('#syncStatus', e.target.checked ? 'Your usual routes will sync to your account.' : 'Your usual routes stay on this device only.'); };
   $('#syncNow').onclick = async () => {
     setStatus('#syncStatus', 'Syncing…');
     try { const r = await A.sync(); if (r === 'pulled') reloadState(); setStatus('#syncStatus', r === 'pulled' ? 'Brought in your saved plan.' : 'All saved.'); }

@@ -28,7 +28,16 @@ const state = {
   type: store.get('type', 'easy'), shape: store.get('shape', 'loop'), dist: store.get('dist', 10),
   start: store.get('start', null), busy: false, greenPref: store.get('green', 'high'), parkEnd: store.get('parkEnd', 'home'), scenic: store.get('scenic', 'on'), friend: store.get('friend', null), meetEnd: store.get('meetEnd', 'me'), meetMode: store.get('meetMode', 'suggest'), meetFinish: store.get('meetFinish', null), meetAt: null, avoid: store.get('avoid', []), vias: [], chat: [], workout: store.get('workout', null), tweak: { climb: 0, green: 0, simple: 0 }, bias: null, history: [], finish: null, picking: 'start', results: [], favs: [], view: 'find', sel: 0
 };
-const list = () => state.view === 'favs' ? state.favs : state.results;
+const list = () => state.view === 'favs' ? state.favs.concat(mine()) : state.results;
+// "Your routes": runs this person repeats, spotted on this device from their Garmin/Strava export (public/routes.js)
+let mineCache = null;
+function mine() {
+  if (!mineCache) mineCache = (window.WaymarkRoutes ? WaymarkRoutes.load() : []).map(r => {
+    try { const f = cleanFav({ ...r, type: 'easy' }); return f && Object.assign(f, { mine: true, runs: r.runs, last: r.last }); } catch (e) { return null; }
+  }).filter(Boolean);
+  return mineCache;
+}
+const mineChanged = () => { mineCache = null; };
 
 // ---------- geometry helpers ----------
 const R = 6371000, rad = d => d * Math.PI / 180, deg = r => r * 180 / Math.PI;
@@ -925,6 +934,7 @@ function routeName(r) {
 }
 function toggleFav(i) {
   const r = list()[i], k = favIdx(r);
+  if (r.mine && state.view === 'favs') { WaymarkRoutes.remove(r.id); mineChanged(); setStatus('Removed from your routes. It won\'t come back from the same export.'); renderViews(); renderResults(); drawRoutes(); return; }
   if (k >= 0) { state.favs.splice(k, 1); saveFavs(); setStatus('Removed from favourites.'); }
   else {
     const f = Object.assign({}, r, {
@@ -938,9 +948,9 @@ function toggleFav(i) {
   renderViews(); renderResults(); if (state.view === 'favs') drawRoutes();
 }
 function renderViews() {
-  renderSeg($('#views'), { find: `Results (${state.results.length})`, favs: `Favourites & my routes (${state.favs.length})` }, state.view,
+  renderSeg($('#views'), { find: `Results (${state.results.length})`, favs: `Favourites & my routes (${state.favs.length + mine().length})` }, state.view,
     k => { state.view = k; state.sel = 0; renderViews(); renderResults(); drawRoutes(); });
-  $('#favTools').hidden = state.view !== 'favs';
+  $('#favTools').hidden = state.view !== 'favs'; $('#mineHint').hidden = state.view !== 'favs' || mine().length > 0;
 }
 function exportFavs() {
   if (!state.favs.length) { setStatus('No favourites to export yet.', true); return; }
@@ -973,7 +983,7 @@ function renderResults() {
     const t = TYPES[r.type] || TYPES.easy, time = fmtTime(routeTime(r, easy));
     const other = Math.max(0, 1 - (r.main || 0) - (r.off || 0)), saved = favIdx(r) >= 0;
     if (r.green == null) r.green = greenShare(r.coords);
-    const label = r.shared ? 'Shared route: ' + esc(r.name || routeName(r)) : r.park ? esc(r.park.name) : (i === 0 ? 'Best match' : 'Option ' + (i + 1));
+    const label = r.mine ? 'Your usual: ' + esc(r.name || routeName(r)) : r.shared ? 'Shared route: ' + esc(r.name || routeName(r)) : r.park ? esc(r.park.name) : (i === 0 ? 'Best match' : 'Option ' + (i + 1));
     const head = favView
       ? `<input type="text" class="fname" data-name="${i}" value="${esc(r.name || routeName(r))}" aria-label="Route name">`
       : `<span class="rank">${label}${i === state.sel ? ' <span class="sel-tag">· on map</span>' : ''}</span>`;
@@ -987,6 +997,7 @@ function renderResults() {
     }
     if (r.meet) meta += r.meet.where ? ` · meet ${esc(r.meet.where)} · getting there: you ${fmtKm(r.meet.you)} km, friend ${fmtKm(r.meet.friend)} km` : ` · meet at ${esc(r.meet.name)} · you ${fmtKm(r.meet.you)} km, friend ${fmtKm(r.meet.friend)} km, ${fmtKm(r.meet.together)} km together to ${esc(r.meet.finishName || 'the finish')}`;
     if (r.source === 'strava') meta += ' · from Strava';
+    if (r.mine) meta = `${favView ? '' : esc(t.name) + ' · '}${esc(SHAPES[r.shape] || '')} · run ${r.runs} times${r.last ? ', last ' + new Date(r.last).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : ''}`;
     if (favView && r.saved && r.source !== 'strava') meta += ` · saved ${new Date(r.saved).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}`;
     return `<div class="card${i === state.sel ? ' sel' : ''}" data-i="${i}">
       <div class="top">${head}<span class="meta">${meta}</span></div>
@@ -1011,7 +1022,7 @@ function renderResults() {
   R0.querySelectorAll('[data-fgpx]').forEach(b => b.onclick = () => gpx(+b.dataset.fgpx, 'friend'));
   R0.querySelectorAll('[data-fav]').forEach(b => b.onclick = () => toggleFav(+b.dataset.fav));
   R0.querySelectorAll('[data-share]').forEach(b => b.onclick = () => shareRoute(+b.dataset.share));
-  R0.querySelectorAll('[data-name]').forEach(inp => inp.onchange = () => { state.favs[+inp.dataset.name].name = inp.value.trim() || routeName(state.favs[+inp.dataset.name]); saveFavs(); });
+  R0.querySelectorAll('[data-name]').forEach(inp => inp.onchange = () => { const f = L0[+inp.dataset.name]; if (f && f.mine) { WaymarkRoutes.rename(f.id, inp.value.trim() || f.name); mineChanged(); return; } state.favs[+inp.dataset.name].name = inp.value.trim() || routeName(state.favs[+inp.dataset.name]); saveFavs(); });
   $('#profileWrap').hidden = false;
   drawProfile(); renderAdjust();
 }
@@ -1376,6 +1387,14 @@ async function go(adjusting) {
     routes.sort((a, b) => a.penalty - b.penalty);
     const uniq = []; for (const r of routes) if (!uniq.some(u => r.meet ? u.meet && u.meet.name === r.meet.name && Math.abs(u.distance - r.distance) < 30 : r.park ? u.park && u.park.name === r.park.name : Math.abs(u.distance - r.distance) < 30 && Math.abs(u.ascent - r.ascent) < 3)) uniq.push(r);
     state.results = uniq.slice(0, state.shape === 'parks' ? 4 : 3); state.sel = 0; state.view = 'find';
+    // A route they already run at this distance goes first, then two fresh ones that don't just repeat it.
+    const u = !adjusting && ['loop', 'outback'].includes(state.shape) && window.WaymarkRoutes ? mine().find(m => m.id === (WaymarkRoutes.usual(state.start, state.dist, state.shape) || {}).id) : null;
+    if (u) {
+      const fresh = uniq.filter(r => WaymarkRoutes.overlap(u.coords, r.coords) < 0.5);
+      const card = Object.assign({}, u, { type: state.type, why: [`You've run this ${u.runs} times`, 'from your own runs'] });
+      if (wkOn()) card.workout = { ...state.workout };
+      state.results = [card, ...(fresh.length >= 2 ? fresh : uniq).slice(0, 2)];
+    }
     setStatus(adjusting ? `${adjusting}. Undo to go back.` : `Found ${state.results.length} route${state.results.length > 1 ? 's' : ''}. Tap a card to see it on the map${state.shape === 'parks' ? '' : '. Press again for different options'}.`);
     renderViews(); renderResults(); drawRoutes();
   } catch (e) {
@@ -1479,6 +1498,19 @@ renderAvoid();
 
 $('#exportFavs').onclick = exportFavs;
 $('#importBtn').onclick = () => $('#importFavs').click();
+$('#mineBtn').onclick = () => $('#mineFiles').click();
+$('#mineBtn').onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('#mineFiles').click(); } };
+$('#mineFiles').onchange = async e => {
+  const files = [...e.target.files]; e.target.value = ''; if (!files.length) return;
+  try {
+    setStatus('Reading your runs on this device…');
+    const tracks = await WaymarkFitness.readTracks(files, Date.now() - 183 * 864e5, (i, n) => setStatus(`Reading your runs… ${i} of ${n}`));
+    const found = WaymarkRoutes.learn(tracks); WaymarkRoutes.merge(found); mineChanged();
+    setStatus(found.length ? `Found ${found.length} route${found.length > 1 ? 's' : ''} you run regularly, from ${tracks.length} runs. They'll be suggested first when they fit.`
+      : tracks.length ? `Read ${tracks.length} runs from the last 6 months, but none repeat often enough yet.` : 'No runs with GPS from the last 6 months in that file.', !tracks.length);
+    state.view = 'favs'; renderViews(); renderResults(); drawRoutes();
+  } catch (err) { setStatus('Could not read that file: ' + err.message, true); }
+};
 $('#importBtn').onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('#importFavs').click(); } };
 $('#importFavs').onchange = e => { const f = e.target.files[0]; if (f) importFavs(f); e.target.value = ''; };
 state.favs = cleanFavs(store.get('favs', []));
@@ -1514,7 +1546,7 @@ initMap();
 if (state.results.length) drawRoutes();
 // A shared route on a wide screen: bring its card into view beside the map (on a phone the map above already shows it).
 if (state.results[0] && state.results[0].shared && matchMedia('(min-width:900px)').matches) $('#results').scrollIntoView({ block: 'start' });
-if (window.WaymarkAccount) window.WaymarkAccount.autoSync(() => { state.favs = cleanFavs(store.get('favs', [])); $('#pace').value = store.get('pace', '5:45'); renderViews(); renderResults(); });
+if (window.WaymarkAccount) window.WaymarkAccount.autoSync(() => { mineChanged(); state.favs = cleanFavs(store.get('favs', [])); $('#pace').value = store.get('pace', '5:45'); renderViews(); renderResults(); });
 if (planSession) {
   if (state.start) { setStatus(`From your plan: ${planSession.title}.`); go(); }
   else setStatus(`From your plan: ${planSession.title}. Set your start, then press Find routes.`);
