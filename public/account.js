@@ -69,7 +69,8 @@
     const c = await config(), t = await token(); if (!c.accounts || !t) return null;
     const h = { apikey: c.supabaseKey, Authorization: 'Bearer ' + t, 'Content-Type': 'application/json' };
     if (method === 'POST') h.Prefer = 'resolution=merge-duplicates,return=minimal';
-    const r = await fetch(c.supabaseUrl + '/rest/v1/plans' + (method === 'GET' ? '?select=data,updated_at' : ''), { method, headers: h, body: body ? JSON.stringify(body) : undefined });
+    const q = method === 'GET' ? '?select=data,updated_at' : method === 'DELETE' ? '?user_id=eq.' + encodeURIComponent(load().id) : '';
+    const r = await fetch(c.supabaseUrl + '/rest/v1/plans' + q, { method, headers: h, body: body ? JSON.stringify(body) : undefined });
     if (!r.ok) throw new Error('Could not reach your account (' + r.status + ').');
     return method === 'GET' ? r.json() : true;
   }
@@ -99,6 +100,13 @@
     if (localChanged) { await push(); return 'pushed'; }
     return '';
   }
+  // Delete everything saved to the account (this device keeps its own copy until the person clears it).
+  async function deleteSaved() {
+    if (!load()) return false;
+    await rest('DELETE');
+    localStorage.removeItem('rf_syncSnap'); localStorage.removeItem('rf_syncRemoteAt');
+    return true;
+  }
   // Keep syncing quietly: when the page opens, comes back into view, and shortly after changes.
   function autoSync(onPulled) {
     let busy = false;
@@ -109,5 +117,5 @@
     return run;
   }
 
-  root.WaymarkAccount = { config, current: load, sendCode, verify, fromLink, token, signOut, sync, push, autoSync, onChange: f => listeners.add(f), SYNCED };
+  root.WaymarkAccount = { config, current: load, sendCode, verify, fromLink, token, signOut, sync, push, deleteSaved, autoSync, onChange: f => listeners.add(f), SYNCED };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

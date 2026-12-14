@@ -38,6 +38,7 @@ main{flex:1;padding:14px 16px calc(28px + env(safe-area-inset-bottom));display:g
 button,input,textarea{font:inherit;font-size:16px;color:inherit}
 button{min-height:44px;padding:8px 14px;border-radius:10px;border:1px solid var(--line);background:var(--chip);cursor:pointer}
 .seg button{flex:1 1 auto}
+button.linkish{min-height:0;padding:0;border:0;background:none;color:#c0392b;text-decoration:underline;font:inherit}
 .seg button[aria-pressed=true],.days button[aria-pressed=true]{background:var(--park);border-color:var(--park);color:#fff}
 button.primary{background:var(--park);border-color:var(--park);color:#fff}
 button.big{width:100%;min-height:54px;font:700 22px "Barlow Condensed",sans-serif;letter-spacing:.4px;background:var(--run);border-color:var(--run);color:#fff}
@@ -207,8 +208,10 @@ input:focus-visible,button:focus-visible,a:focus-visible,textarea:focus-visible{
         <p class="sub">Your plan, ticked-off runs and favourite routes are saved to your account and sync to any device you sign in on.</p>
         <div class="row" style="margin-top:12px"><button type="button" id="syncNow">Sync now</button><button type="button" id="signOut">Sign out</button></div>
         <p class="status" id="syncStatus" role="status"></p>
+        <p class="sub" style="margin-top:14px"><button type="button" id="delSaved" class="linkish">Delete my saved data</button> removes your plan and runs from your account. This device keeps its copy and you are signed out.</p>
       </div>
       <p class="sub" style="text-align:center">Signing in on a new device brings your saved plan with you, replacing what is on that device.</p>
+      <p class="sub" style="text-align:center"><a href="/privacy.html">Privacy: what we keep and who sees it</a></p>
     </main>
   </section>
 </div>

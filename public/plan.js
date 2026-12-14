@@ -381,6 +381,13 @@ if (A) {
     catch (err) { setStatus('#acctStatus', err.message, true); }
   };
   $('#signOut').onclick = async () => { await A.signOut(); setStatus('#acctStatus', 'Signed out. Your plan stays on this device.'); renderAccount(); renderAcctLinks(); };
+  $('#delSaved').onclick = async e => {
+    const b = e.currentTarget;
+    if (!b.dataset.armed) { b.dataset.armed = '1'; b.textContent = 'Tap again to delete for good'; setTimeout(() => { delete b.dataset.armed; b.textContent = 'Delete my saved data'; }, 5000); return; }
+    delete b.dataset.armed; b.textContent = 'Delete my saved data'; setStatus('#syncStatus', 'Deleting…');
+    try { await A.deleteSaved(); await A.signOut(); renderAccount(); renderAcctLinks(); setStatus('#acctStatus', 'Deleted from your account and signed out. This device still has its copy.'); }
+    catch (err) { setStatus('#syncStatus', err.message, true); }
+  };
   $('#syncNow').onclick = async () => {
     setStatus('#syncStatus', 'Syncing…');
     try { const r = await A.sync(); if (r === 'pulled') reloadState(); setStatus('#syncStatus', r === 'pulled' ? 'Brought in your saved plan.' : 'All saved.'); }
