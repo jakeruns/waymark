@@ -262,3 +262,30 @@ test('coach function: answers with the plan in context, keeps history, only offe
   assert.match(sent.messages[2].content, /2027-01-17 Sun: long, 16 km "Long run" \[done: 16\.2 km/);
   assert.match(sent.messages[2].content, /I can't run Thursday$/);
 });
+
+test('usage counts: hit records an event per device per day; stats are owner-only', async () => {
+  const mem = new Map();
+  globalThis.__testGetStore = name => ({
+    get: async k => mem.has(name + ':' + k) ? JSON.parse(mem.get(name + ':' + k)) : null,
+    setJSON: async (k, v) => { mem.set(name + ':' + k, JSON.stringify(v)); },
+    list: async ({ prefix }) => ({ blobs: [...mem.keys()].filter(k => k.startsWith(name + ':' + prefix)).map(k => ({ key: k.slice(name.length + 1) })) })
+  });
+  const hit = (await import('../netlify/functions/hit.mjs')).default, stats = (await import('../netlify/functions/stats.mjs')).default;
+  const post = b => new Request('https://waymark.test/api/hit', { method: 'POST', body: JSON.stringify(b) });
+  try {
+    assert.equal((await hit(post({ e: 'visit', d: 'abcdefgh12' }))).status, 200);
+    await hit(post({ e: 'visit', d: 'abcdefgh12' })); await hit(post({ e: 'visit', d: 'zzzzzzzz99' })); await hit(post({ e: 'search', d: 'zzzzzzzz99' }));
+    assert.equal((await hit(post({ e: 'nonsense', d: 'abcdefgh12' }))).status, 400);
+    assert.equal((await hit(post({ e: 'visit', d: 'x' }))).status, 400);
+    process.env.SUPABASE_URL = 'https://test.supabase.co'; process.env.SUPABASE_ANON_KEY = 'sb_publishable_test';
+    const get = tok => stats(new Request('https://waymark.test/api/stats', { headers: tok ? { Authorization: 'Bearer ' + tok } : {} }));
+    assert.equal((await get()).status, 503);
+    process.env.OWNER_EMAIL = 'owner@example.com';
+    assert.equal((await get()).status, 401);
+    assert.equal((await get('good-token-for-runner-0123456789')).status, 403);
+    const res = await get('good-token-for-owner-0123456789');
+    assert.equal(res.status, 200);
+    const today = (await res.json()).days[0];
+    assert.equal(today.devices, 2); assert.equal(today.events.visit, 2); assert.equal(today.events.search, 1);
+  } finally { delete globalThis.__testGetStore; delete process.env.OWNER_EMAIL; delete process.env.SUPABASE_URL; delete process.env.SUPABASE_ANON_KEY; }
+});

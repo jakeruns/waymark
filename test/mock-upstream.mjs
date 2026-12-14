@@ -87,7 +87,10 @@ export function installMockFetch(log = []) {
     if (url.startsWith('https://api.heigit.org/pelias/')) return ok({ features: [{ geometry: { coordinates: [-0.0553, 51.5345] }, properties: { label: 'Broadway Market, London' } }] });
     if (url.startsWith('https://api.anthropic.com/')) return ok(fakeClaude(reqBody));
     if (url === 'https://test.supabase.co/auth/v1/user') { // a fake Supabase sign-in check
-      return headers.get('authorization') === 'Bearer good-token-0123456789abcdef' && headers.get('apikey') === 'sb_publishable_test'
+      const a = headers.get('authorization'), key = headers.get('apikey') === 'sb_publishable_test';
+      if (key && a === 'Bearer good-token-for-owner-0123456789') return ok({ id: 'user-owner', email: 'Owner@example.com' });
+      if (key && a === 'Bearer good-token-for-runner-0123456789') return ok({ id: 'user-2', email: 'friend@example.com' });
+      return key && a === 'Bearer good-token-0123456789abcdef'
         ? ok({ id: 'user-1', email: 'runner@example.com' }) : new Response('{"msg":"bad jwt"}', { status: 401 });
     }
     return real(input, init);

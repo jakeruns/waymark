@@ -128,6 +128,7 @@ async function build() {
   });
   plan = { profile, fw, pc, weeks, built: Date.now() };
   store.set('plan', plan);
+  window.waymarkHit && waymarkHit('plan_built');
   if (A && A.current()) A.push().catch(e => console.warn(e.message)); // save to the account straight away
   $('#build').disabled = false;
   const byClaude = weeks.filter(w => w.by === 'claude').length;
@@ -428,6 +429,7 @@ $('#coachForm').onsubmit = async e => {
   const q = $('#coachQ').value.trim(); if (!q) return;
   if (A) { const c = await A.config(); if (c.accounts && !A.current()) { afterSignIn = '#coach'; location.hash = '#account'; setStatus('#acctStatus', 'Sign in to chat with your coach.'); return; } }
   const history = coach.map(m => ({ role: m.role, text: m.text + (m.changes && m.changes.length ? ` [Suggested changes: ${m.changes.map(c => `${c.date} ${c.type} ${c.km} km`).join('; ')}. Runner ${m.decided === 'applied' ? 'applied them' : m.decided === 'kept' ? 'kept the plan' : 'has not decided'}.]` : '') }));
+  window.waymarkHit && waymarkHit('coach');
   coach.push({ role: 'me', text: q, t: Date.now() }); saveCoach(); $('#coachQ').value = ''; renderCoach();
   $('#coachSend').disabled = true; setStatus('#coachStatus', 'Claude is thinking…');
   try {
@@ -495,6 +497,7 @@ if (A) {
   };
 }
 async function signedIn() {
+  window.waymarkHit && waymarkHit('signin');
   setStatus('#acctStatus', '');
   const hadPlan = !!plan;
   try { const r = await A.sync(); if (r === 'pulled') reloadState(); } catch (err) { console.warn(err.message); }
@@ -518,3 +521,4 @@ route();
 startAccounts();
 if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('/sw.js').catch(() => {});
 }
+window.waymarkHit && waymarkHit('plan_visit', true);

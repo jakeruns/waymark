@@ -942,7 +942,7 @@ function toggleFav(i) {
       name: r.name || routeName(r), saved: new Date().toISOString(), start: r.start || state.start, shared: false
     });
     state.favs.unshift(cleanFav(f));
-    if (saveFavs()) setStatus('Saved to favourites. You can rename it there.'); else state.favs.shift();
+    if (saveFavs()) { setStatus('Saved to favourites. You can rename it there.'); window.waymarkHit && waymarkHit('fav'); signNudge(true); } else state.favs.shift();
   }
   if (state.view === 'favs' && state.sel >= state.favs.length) state.sel = Math.max(0, state.favs.length - 1);
   renderViews(); renderResults(); if (state.view === 'favs') drawRoutes();
@@ -1105,7 +1105,7 @@ function shareLink(r) {
   return location.origin + location.pathname + '#' + p.toString();
 }
 async function shareRoute(i) {
-  const r = list()[i]; if (!r) return;
+  const r = list()[i]; if (!r) return; window.waymarkHit && waymarkHit('share');
   const url = shareLink(r), title = r.name || routeName(r);
   try {
     if (navigator.share) { await navigator.share({ title: 'Waymark: ' + title, url }); return; }
@@ -1319,7 +1319,7 @@ async function go(adjusting) {
   if (isBusy()) return false;
   if (!state.start) { setStatus('Set a start point first.', true); return false; }
   runCtl = new AbortController(); setBusy(true, adjusting);
-  if (!adjusting) state.tweak = { climb: 0, green: 0, simple: 0 };
+  if (!adjusting) { state.tweak = { climb: 0, green: 0, simple: 0 }; window.waymarkHit && waymarkHit('search'); }
   const target = state.dist * 1000;
   try {
     let routes;
@@ -1397,6 +1397,7 @@ async function go(adjusting) {
     }
     setStatus(adjusting ? `${adjusting}. Undo to go back.` : `Found ${state.results.length} route${state.results.length > 1 ? 's' : ''}. Tap a card to see it on the map${state.shape === 'parks' ? '' : '. Press again for different options'}.`);
     renderViews(); renderResults(); drawRoutes();
+    if (!adjusting) { window.waymarkHit && waymarkHit('route_found'); signNudge(); }
   } catch (e) {
     const cancelled = e.name === 'AbortError' || (runCtl && runCtl.signal.aborted);
     setStatus(cancelled ? (adjusting ? 'Cancelled. Your route is unchanged.' : 'Cancelled.') : e.message || 'Something went wrong.', !cancelled);
@@ -1505,7 +1506,7 @@ $('#mineFiles').onchange = async e => {
   try {
     setStatus('Reading your runs on this device…');
     const tracks = await WaymarkFitness.readTracks(files, Date.now() - 183 * 864e5, (i, n) => setStatus(`Reading your runs… ${i} of ${n}`));
-    const found = WaymarkRoutes.learn(tracks); WaymarkRoutes.merge(found); mineChanged();
+    const found = WaymarkRoutes.learn(tracks); WaymarkRoutes.merge(found); mineChanged(); window.waymarkHit && waymarkHit('mine');
     setStatus(found.length ? `Found ${found.length} route${found.length > 1 ? 's' : ''} you run regularly, from ${tracks.length} runs. They'll be suggested first when they fit.`
       : tracks.length ? `Read ${tracks.length} runs from the last 6 months, but none repeat often enough yet.` : 'No runs with GPS from the last 6 months in that file.', !tracks.length);
     state.view = 'favs'; renderViews(); renderResults(); drawRoutes();
@@ -1547,6 +1548,30 @@ if (state.results.length) drawRoutes();
 // A shared route on a wide screen: bring its card into view beside the map (on a phone the map above already shows it).
 if (state.results[0] && state.results[0].shared && matchMedia('(min-width:900px)').matches) $('#results').scrollIntoView({ block: 'start' });
 if (window.WaymarkAccount) window.WaymarkAccount.autoSync(() => { mineChanged(); state.favs = cleanFavs(store.get('favs', [])); $('#pace').value = store.get('pace', '5:45'); renderViews(); renderResults(); });
+// ---------- first visit and sign-in nudge ----------
+window.waymarkHit && waymarkHit('visit', true);
+async function signNudge(strong) { // after a route or a save: suggest an account, unless signed in or dismissed
+  const A = window.WaymarkAccount; if (!A || store.get('nudgeOff', false) || A.current()) return;
+  try { if (!(await A.config()).accounts) return; } catch (e) { return; }
+  if (strong || store.get('routesSeen', 0) >= 1) $('#signNudge').hidden = false;
+  store.set('routesSeen', store.get('routesSeen', 0) + 1);
+}
+$('#nudgeX').onclick = () => { store.set('nudgeOff', true); $('#signNudge').hidden = true; };
+const firstVisit = !store.get('welcomed', false) && !state.start && !state.results.length && !planSession;
+if (firstVisit) $('#welcome').hidden = false;
+const welcomeDone = () => { store.set('welcomed', true); $('#welcome').hidden = true; };
+$('#wSkip').onclick = () => { welcomeDone(); $('#q').focus(); };
+document.querySelector('#welcome .wplan').onclick = () => { store.set('welcomed', true); window.waymarkHit && waymarkHit('welcome_plan'); };
+$('#wNear').onclick = () => {
+  window.waymarkHit && waymarkHit('welcome_near');
+  if (!navigator.geolocation) { welcomeDone(); setStatus('Location is not available here. Type a postcode instead.', true); $('#q').focus(); return; }
+  $('#wNear').disabled = true; $('#wNear').textContent = 'Finding you…';
+  navigator.geolocation.getCurrentPosition(p => {
+    welcomeDone(); setStart([p.coords.latitude, p.coords.longitude], 'My location');
+    if (cityOf(state.start)) go(); // sensible defaults: 10 km easy loop, greenest
+  }, () => { welcomeDone(); setStatus('Could not get your location. Type a postcode or tap the map instead.', true); $('#q').focus(); }, { enableHighAccuracy: true, timeout: 10000 });
+};
+if (wkOn()) $('#more').open = true;
 if (planSession) {
   if (state.start) { setStatus(`From your plan: ${planSession.title}.`); go(); }
   else setStatus(`From your plan: ${planSession.title}. Set your start, then press Find routes.`);

@@ -11,6 +11,15 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Waymark">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Waymark Run Club">
+<meta property="og:title" content="Waymark Run Club: green running routes from your door">
+<meta property="og:description" content="Find canal, river and park running routes in London and Manchester, run with a friend, and get a free training plan built by Claude.">
+<meta property="og:url" content="https://waymarkrunning.co.uk/">
+<meta property="og:image" content="https://waymarkrunning.co.uk/og.png">
+<meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Waymark Run Club: a green running loop on a map">
+<meta name="twitter:card" content="summary_large_image">
 <title>Waymark Run Club</title>
 <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32.png">
 <link rel="stylesheet" href="/vendor/leaflet/leaflet.css">
@@ -97,10 +106,15 @@ textarea{flex:1;min-height:56px;padding:10px 12px;border:1px solid var(--line);b
 html,body{overscroll-behavior-y:none}
 .leaflet-control-attribution{font-size:11px!important}
 .panel{padding-bottom:calc(40px + env(safe-area-inset-bottom))}
+.welcome{margin-top:14px;padding:16px;border-radius:14px;background:var(--park2);display:grid;gap:6px}.welcome>b{font:700 24px/1.1 "Barlow Condensed",sans-serif}.welcome p{margin:0;color:var(--sub);font-size:15px}
+.wplan{display:flex;align-items:center;justify-content:center;min-height:48px;border-radius:10px;border:1px solid var(--park);color:var(--ink);text-decoration:none;font-weight:600;margin-top:6px}
+.wskip{background:none;border:0;min-height:36px;color:var(--sub);text-decoration:underline;font-size:14px}
+.signnudge{margin-top:10px;padding:12px 14px;border-radius:12px;background:var(--park2);font-size:15px;display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap}
 .install{display:none;margin-top:10px;padding:10px 12px;border-radius:12px;background:var(--park2);font-size:14px}
 .install.show{display:flex;gap:10px;align-items:center;justify-content:space-between}
 @media(min-width:900px){.app{grid-template-columns:minmax(0,1fr) 520px;height:100vh}.mapwrap{height:100vh}.panel{overflow:auto;height:100vh;padding:22px 32px 48px;border-left:1px solid var(--line)}header{flex-wrap:nowrap}h1{font-size:32px}}
 @media(hover:hover){button:not(:disabled):hover{filter:brightness(.96)}button.primary:not(:disabled):hover,.go:not(:disabled):hover{filter:brightness(1.1)}.card:hover{border-color:var(--run)}}
+[hidden]{display:none!important}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
@@ -111,6 +125,13 @@ html,body{overscroll-behavior-y:none}
     <header><h1 style="display:flex;align-items:center;gap:10px"><svg viewBox="0 0 40 40" width="34" height="34" aria-hidden="true" style="flex:none"><rect x="1" y="1" width="38" height="38" rx="10" fill="#163d7a"/><path d="M9 27 L17 15 L23 22 L31 11" fill="none" stroke="#fff" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M25 11 H31 V17" fill="none" stroke="#2f80ed" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="brand"><span>Waymark <span style="color:var(--run)">Run Club</span></span><small>Est. 2026</small></span></h1><a href="/plan.html" class="sub" style="margin:0;display:inline-flex;align-items:center;min-height:44px;padding:0 14px;border:1px solid var(--line);border-radius:99px;color:var(--ink);text-decoration:none;font-weight:600">Training plan</a></header>
     <div class="install" id="install"><span id="installTxt"></span><span class="row" style="flex:none"><button type="button" class="primary" id="installBtn" hidden>Install</button><button type="button" id="installX" aria-label="Dismiss">✕</button></span></div>
 
+    <div class="welcome" id="welcome" hidden>
+      <b>Find a green run from your door</b>
+      <p>Waymark plans loops along canals, rivers and parks in London and Manchester. No sign-up needed.</p>
+      <button type="button" class="go" id="wNear" style="margin-top:12px">Find a run near me</button>
+      <a class="wplan" href="/plan.html">Build my training plan</a>
+      <button type="button" class="wskip" id="wSkip">or type a postcode below</button>
+    </div>
     <details id="settings">
       <summary>Settings</summary>
       <p class="sub">Your easy pace (min:sec per km), used for time estimates</p>
@@ -138,32 +159,8 @@ html,body{overscroll-behavior-y:none}
     </section>
 
     <section>
-      <label class="h">Green preference</label>
-      <div class="seg" id="greens"></div>
-      <p class="sub">How strongly to favour parks, canals and river paths over streets.</p>
-    </section>
-
-    <section>
       <label class="h" for="dist">Distance <b class="num" id="distOut" style="font-size:20px"></b></label>
       <div class="row"><input type="range" id="dist" min="5" max="50" step="0.5" aria-label="Distance in km"><input type="number" id="distN" min="5" max="50" step="0.1" aria-label="Distance in km"></div>
-    </section>
-
-    <section>
-      <label class="h">Workout</label>
-      <div class="seg" id="wkOn"></div>
-      <div id="wkBox" hidden>
-        <div class="seg" id="wkPresets" style="margin-top:8px"></div>
-        <div class="wkgrid">
-          <label>Warm-up km<input type="number" id="wkWarm" step="0.5" min="0" inputmode="decimal"></label>
-          <label>Reps<input type="number" id="wkReps" step="1" min="1" max="20" inputmode="numeric"></label>
-          <label>Rep km<input type="number" id="wkRep" step="0.1" min="0.2" inputmode="decimal"></label>
-          <label>Recovery jog km<input type="number" id="wkRec" step="0.1" min="0" inputmode="decimal"></label>
-          <label>Cool-down km<input type="number" id="wkCool" step="0.5" min="0" inputmode="decimal"></label>
-        </div>
-        <p class="sub" style="margin-top:10px">Effort pace (from your easy pace in Settings)</p>
-        <div class="seg" id="wkPace"></div>
-        <p class="sub" id="wkSum"></p>
-      </div>
     </section>
 
     <section>
@@ -192,6 +189,37 @@ html,body{overscroll-behavior-y:none}
       </div>
     </section>
 
+    <details id="more">
+      <summary>More options <span class="sub" style="margin:0;font-weight:400">green preference, workouts</span></summary>
+    <section style="margin-top:12px">
+      <label class="h">Green preference</label>
+      <div class="seg" id="greens"></div>
+      <p class="sub">How strongly to favour parks, canals and river paths over streets.</p>
+    </section>
+    <section>
+      <label class="h">Workout</label>
+      <div class="seg" id="wkOn"></div>
+      <div id="wkBox" hidden>
+        <div class="seg" id="wkPresets" style="margin-top:8px"></div>
+        <div class="wkgrid">
+          <label>Warm-up km<input type="number" id="wkWarm" step="0.5" min="0" inputmode="decimal"></label>
+          <label>Reps<input type="number" id="wkReps" step="1" min="1" max="20" inputmode="numeric"></label>
+          <label>Rep km<input type="number" id="wkRep" step="0.1" min="0.2" inputmode="decimal"></label>
+          <label>Recovery jog km<input type="number" id="wkRec" step="0.1" min="0" inputmode="decimal"></label>
+          <label>Cool-down km<input type="number" id="wkCool" step="0.5" min="0" inputmode="decimal"></label>
+        </div>
+        <p class="sub" style="margin-top:10px">Effort pace (from your easy pace in Settings)</p>
+        <div class="seg" id="wkPace"></div>
+        <p class="sub" id="wkSum"></p>
+      </div>
+    </section>
+    </details>
+
+
+
+
+
+
     <div class="row" style="margin-top:22px;align-items:stretch"><button id="go" class="go" style="margin-top:0;flex:1">Find routes</button><button id="cancel" type="button" hidden>Cancel</button><button id="reset" type="button" title="Clear routes, Claude chat, added points and avoids">Reset</button><button id="undo2" type="button" hidden>Undo</button></div>
     <p id="status" class="status" role="status"></p>
     <section id="askBox">
@@ -214,6 +242,7 @@ html,body{overscroll-behavior-y:none}
     </section>
     <p class="sub" id="mineHint" hidden>Pick your Garmin or Strava export (or some .fit / .gpx runs). Waymark reads the last 6 months on this device and keeps the routes you run again and again. Nothing is uploaded.</p>
     <section id="results" style="margin-top:4px"></section>
+    <div class="signnudge" id="signNudge" hidden><span>Keep your routes and favourites on all your devices.</span><span class="row" style="flex:none"><a class="primary" href="/plan.html#account" id="nudgeGo" style="display:inline-flex;align-items:center;min-height:40px;padding:0 14px;border-radius:10px;background:var(--park);color:#fff;text-decoration:none">Sign in with email</a><button type="button" id="nudgeX" aria-label="Not now">✕</button></span></div>
     <section id="adjust" hidden>
       <label class="h">Adjust this route <span class="sub" style="margin:0">re-plans, staying close to it</span></label>
       <div class="seg" id="tweaks">
@@ -254,6 +283,7 @@ html,body{overscroll-behavior-y:none}
 </div>
 
 <script src="/vendor/leaflet/leaflet.js"></script>
+<script src="/track.js"></script>
 <script src="/account.js"></script>
 <script src="/planner.js"></script>
 <script src="/cities.js"></script>
