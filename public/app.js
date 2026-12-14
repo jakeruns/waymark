@@ -1505,6 +1505,8 @@ setDist(state.dist); renderWorkout(); renderTypes(); renderGreens(); renderShape
 if (state.start) $('#startTxt').textContent = `Start: saved point (${state.start[0].toFixed(4)}, ${state.start[1].toFixed(4)})`;
 initMap();
 if (state.results.length) drawRoutes();
+// A shared route on a wide screen: bring its card into view beside the map (on a phone the map above already shows it).
+if (state.results[0] && state.results[0].shared && matchMedia('(min-width:900px)').matches) $('#results').scrollIntoView({ block: 'start' });
 if (window.WaymarkAccount) window.WaymarkAccount.autoSync(() => { state.favs = cleanFavs(store.get('favs', [])); $('#pace').value = store.get('pace', '5:45'); renderViews(); renderResults(); });
 if (planSession) {
   if (state.start) { setStatus(`From your plan: ${planSession.title}.`); go(); }

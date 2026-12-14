@@ -74,8 +74,34 @@ input:focus-visible,button:focus-visible,a:focus-visible,textarea:focus-visible{
 .done{background:light-dark(#e3f2e8,#173a28);border-radius:10px;padding:10px 12px;font-size:15px}
 .row{display:flex;gap:8px;flex-wrap:wrap}.row>*{flex:1}
 .filebtn{display:flex;align-items:center;justify-content:center;min-height:44px;padding:8px 14px;border-radius:10px;border:1px dashed var(--run);color:var(--run);cursor:pointer;font-weight:600;text-align:center}
+.card .status:empty{display:none}
+.side{display:grid;gap:12px;align-content:start}.side p{margin:0}.side .status:empty{display:none}
 .by{font-size:13px;color:var(--sub);text-align:center}
 [hidden]{display:none!important}
+/* Laptop and desktop: use the width instead of a phone-sized column */
+@media (hover:hover){button:not(:disabled):hover{filter:brightness(.96)}button.big:not(:disabled):hover,button.primary:not(:disabled):hover{filter:brightness(1.1)}a.day:hover{border-color:var(--run)}.filebtn:hover{background:var(--park2)}}
+@media (min-width:900px){
+.wrap{max-width:none}
+.top{padding:22px max(32px,calc((100vw - 1120px)/2)) 26px;gap:10px}
+.top h1{font-size:42px}
+main{width:100%;max-width:1184px;margin:0 auto;padding:24px 32px 48px;gap:16px}
+.card{padding:20px}
+#vSetup main{grid-template-columns:1fr 1fr;align-items:start}
+#vSetup main>.big,#vSetup main>.sub,#vSetup main>.status{grid-column:1/-1}
+#vSetup main>.big{max-width:420px;justify-self:center}
+#vWeek main{grid-template-columns:minmax(0,1fr) 320px;grid-template-rows:auto auto 1fr;align-items:start}
+#vWeek .weeks{grid-column:1/-1}
+#vWeek #dayList{grid-column:1;grid-row:2/span 2}
+#vWeek #wkNote{grid-column:2;grid-row:2}
+#vWeek .side{grid-column:2;grid-row:3}
+#vWeek .day{min-height:72px;padding:14px 16px}
+#vSession main{grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start}
+#vSession #sAfter{grid-column:2;grid-row:1/span 2}
+#vSession #sSteps,#vSession #sRoute{grid-column:1}
+#vAccount main{max-width:520px}
+#vAccount .top{padding-inline:max(32px,calc((100vw - 456px)/2))}
+#vWeek .weeks{flex-wrap:wrap;overflow:visible}
+}
 </style>
 </head>
 <body>
@@ -112,7 +138,7 @@ input:focus-visible,button:focus-visible,a:focus-visible,textarea:focus-visible{
         </div>
         <label class="filebtn" style="margin-top:12px" for="fitFiles">Fill these in from a Garmin or Strava export</label>
         <input type="file" id="fitFiles" multiple accept=".zip,.fit,.gpx,.tcx,.gz,.csv,.json" hidden>
-        <p class="sub">Garmin: Account, Data management, Export your data. Strava: Settings, My account, Download your data. Or pick a few recent .fit or .gpx runs. Files are read on your phone; only the three totals go to Claude.</p>
+        <p class="sub">Garmin: Account, Data management, Export your data. Strava: Settings, My account, Download your data. Or pick a few recent .fit or .gpx runs. Files are read on your device; only the three totals go to Claude.</p>
         <p class="status" id="fitStatus" role="status"></p>
       </div>
       <div class="card">
@@ -138,10 +164,12 @@ input:focus-visible,button:focus-visible,a:focus-visible,textarea:focus-visible{
       <div class="weeks" id="weeks"></div>
       <div class="note" id="wkNote" hidden></div>
       <div id="dayList" style="display:grid;gap:8px"></div>
-      <label class="filebtn" for="runFiles">Upload runs to tick them off</label>
-      <input type="file" id="runFiles" multiple accept=".zip,.fit,.gpx,.tcx,.gz,.csv,.json" hidden>
-      <p class="status" id="weekStatus" role="status"></p>
-      <p class="by" id="byTxt"></p>
+      <div class="side">
+        <label class="filebtn" for="runFiles">Upload runs to tick them off</label>
+        <input type="file" id="runFiles" multiple accept=".zip,.fit,.gpx,.tcx,.gz,.csv,.json" hidden>
+        <p class="status" id="weekStatus" role="status"></p>
+        <p class="by" id="byTxt"></p>
+      </div>
     </main>
   </section>
 
