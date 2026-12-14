@@ -117,6 +117,8 @@ async function build() {
   };
   const queue = chunks.slice();
   await Promise.all([0, 1, 2].map(async () => { while (queue.length) await work(queue.shift()); }));
+  // One more, unhurried try for any weeks that didn't come back (a busy moment usually passes).
+  for (const c of chunks) if (!stopped && !got[c[0]]) { finished--; await work(c); }
   const weeks = fw.weeks.map((w, i) => {
     const cw = got[w.n];
     if (cw) { const c = P.checkWeek(fw, i, cw.sessions, pc); if (!c.ok) console.warn('Week', w.n, 'kept standard:', c.why, JSON.stringify(cw.sessions)); return { n: w.n, note: c.ok ? String(cw.note || '').slice(0, 120) : '', days: c.days, by: c.ok ? 'claude' : 'standard' }; }
