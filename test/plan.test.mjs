@@ -381,3 +381,14 @@ test('garmin: connect with PKCE, runs arrive by push and ping, disconnect revoke
     assert.equal((await (await call('status', { headers: me })).json()).connected, false);
   } finally { undo(); delete globalThis.__garminRevoked; delete globalThis.__testGetStore; for (const k of ['SUPABASE_URL', 'SUPABASE_ANON_KEY', 'GARMIN_CLIENT_ID', 'GARMIN_CLIENT_SECRET']) delete process.env[k]; }
 });
+
+test('links: plans a low-turn street link and returns steering pins', async () => {
+  const { default: links } = await import('../netlify/functions/links.mjs');
+  const call = b => links(new Request('https://waymark.test/api/links', { method: 'POST', body: JSON.stringify(b) }));
+  const j = await (await call({ city: 'london', pairs: [[[-0.0553, 51.5345], [-0.0420, 51.5370]], [[-0.0553, 51.5345], [2.35, 48.85]], [[-0.0553, 51.5345], [-0.20, 51.60]]] })).json();
+  assert.ok(j.links[0] && j.links[0].pins.length >= 2, 'a link with pins');
+  assert.ok(j.links[0].m > 900 && j.links[0].m < 2500);
+  assert.equal(j.links[1], null, 'outside the area');
+  assert.equal(j.links[2], null, 'too far apart');
+  assert.equal((await links(new Request('https://waymark.test/api/links'))).status, 405);
+});

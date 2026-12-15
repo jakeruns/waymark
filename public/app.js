@@ -259,9 +259,33 @@ async function renderNearby() {
     addVia({ name: t.name, pts: [[t.c[1], t.c[0]]], len: 0, credit: 0, kind: 'point' });
   });
 }
+// Street links with few turns: the stretches between your door and the green bits (and between green
+// bits) are planned on our own walking graph with a cost for each sharp turn, then pinned so the
+// router follows them, instead of zigzagging through back streets on the shortest path.
+const LINK_PIN = 45;
+async function steer(w) {
+  const gaps = [];
+  for (let i = 0; i < w.pts.length - 1; i++) if (hav(w.pts[i], w.pts[i + 1]) > 450) gaps.push(i);
+  if (!gaps.length) return w;
+  let links;
+  try { links = (await api('/links', { method: 'POST', body: JSON.stringify({ city, pairs: gaps.map(i => [w.pts[i], w.pts[i + 1], i > 0 ? w.pts[i - 1] : null, i + 2 < w.pts.length ? w.pts[i + 2] : null]) }) }, 'the link planner')).links; }
+  catch (e) { if (e.name === 'AbortError') throw e; return w; } // no link planner: the router's own way is fine
+  const pts = [], radiuses = [];
+  w.pts.forEach((p, i) => {
+    pts.push(p); radiuses.push(w.radiuses[i]);
+    const k = gaps.indexOf(i), l = k >= 0 && links && links[k];
+    if (l && l.pins) for (const q of l.pins) { pts.push(q); radiuses.push(LINK_PIN); }
+  });
+  while (pts.length > 50) { // ORS takes 50 waypoints: thin the green-path pins first, then link pins
+    let cut = false;
+    for (let i = pts.length - 3; i > 1 && pts.length > 50; i -= 2) if (radiuses[i] !== LINK_PIN && radiuses[i] > 0 && i < pts.length - 1) { pts.splice(i, 1); radiuses.splice(i, 1); cut = true; }
+    if (!cut) for (let i = pts.length - 3; i > 1 && pts.length > 50; i -= 2) { pts.splice(i, 1); radiuses.splice(i, 1); }
+  }
+  return { pts, radiuses, steered: true };
+}
 async function spineCandidate(plan, origin) {
   const o = Array.isArray(origin) ? origin : [state.start[1], state.start[0]];
-  let w = WaymarkPlanner.waypoints(plan, o), f = null;
+  let w = await steer(WaymarkPlanner.waypoints(plan, o)), f = null;
   for (let tries = 0; !f; tries++) { // a pin the router can't reach is dropped, up to 6 times
     const body = baseBody(w.pts); body.radiuses = w.radiuses;
     try { f = (await ors('/v2/directions/foot-walking/geojson', body)).features[0]; }
