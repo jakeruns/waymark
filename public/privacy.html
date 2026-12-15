@@ -72,7 +72,7 @@ a{color:inherit}
 
   <h2 id="garmin">Garmin</h2>
   <p>If you connect Garmin (Account, then Connect Garmin, signed in), you sign in on Garmin's own page; we never see your Garmin password.</p>
-  <p><strong>What we get.</strong> A summary of each new activity you record: date, type, device model, distance, time, laps and average and max heart rate. We keep running activities only (up to your latest 400) and the sign-in tokens Garmin gives us, which are encrypted. We don't receive GPS tracks, health data (sleep, steps, stress) or your Garmin profile.</p>
+  <p><strong>What we get.</strong> A summary of each new activity you record: date, type, device model, distance, time and average and max heart rate. We keep running activities only (up to your latest 400) and the sign-in tokens Garmin gives us, which are encrypted. We don't receive GPS tracks, health data (sleep, steps, stress) or your Garmin profile.</p>
   <p><strong>What we use it for, and nothing else:</strong></p>
   <ul>
     <li>ticking off the sessions in your training plan that you've run;</li>
@@ -85,7 +85,7 @@ a{color:inherit}
     <tr><th>Who</th><th>Role</th><th>What they get</th></tr>
     <tr><td>Netlify (US)</td><td>Hosting and server code</td><td>Receives Garmin's activity summaries and stores them, with the encrypted tokens, against your account.</td></tr>
     <tr><td>Supabase (London)</td><td>Account storage</td><td>Your plan and run totals, including runs from Garmin, so they sync between your devices.</td></tr>
-    <tr><td>Anthropic (US)</td><td>AI (Claude)</td><td>Only if you opt in, and only when you ask for feedback or use the coach: a run's distance, time and laps. Never heart rate. Not used for training.</td></tr>
+    <tr><td>Anthropic (US)</td><td>AI (Claude)</td><td>Only if you opt in, and only when you ask for feedback or use the coach: a run's distance and time. Never heart rate. Not used for training.</td></tr>
   </table>
   <p><strong>We don't sell or share it.</strong> We never sell Garmin data, and never share it with anyone outside the table above. If that ever changed, we would ask you first and you could say no; it would not happen silently.</p>
   <p><strong>Your control.</strong></p>
