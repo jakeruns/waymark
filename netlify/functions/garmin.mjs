@@ -109,7 +109,7 @@ export default async (req) => {
         link.perms = Array.isArray(p.permissions) ? p.permissions.slice(0, 20) : link.perms; await S.setJSON('link/' + uid, link);
       }
       const byUser = new Map();
-      for (const a of body.activities || []) {
+      for (const a of [...(body.activities || []), ...(body.manuallyUpdatedActivities || [])]) {
         const uid = await uidOf(a.userId); if (!uid) continue;
         if (!byUser.has(uid)) byUser.set(uid, []);
         if (a.callbackURL) { // ping: fetch the summaries it points at
