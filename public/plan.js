@@ -677,12 +677,15 @@ $('#gmOut').onclick = async e => {
   catch (err) { setStatus('#gmStatus', 'Could not disconnect: ' + err.message, true); }
 };
 $('#gmSync').onclick = async () => {
-  store.set('garminBackfill', false); // a manual check also asks Garmin to resend recent runs
+  store.set('garminBackfill', true); // a manual check also asks Garmin to resend recent runs
+  const h = await authed(); let bf = null;
+  if (h) bf = await fetch('/api/garmin/backfill', { method: 'POST', headers: h }).then(r => r.json()).catch(e => ({ ok: false, message: e.message }));
   await garminPull(true);
   const d = gm.diag; if (!d) return;
+  if (bf && !bf.skipped) d.backfillNow = bf.ok ? 'accepted' : `refused (${bf.status || ''} ${bf.message || bf.error || ''})`;
   const ago = t => !t ? 'never' : t > Date.now() - 90e3 ? 'just now' : Math.round((Date.now() - t) / 60e3) + ' min ago';
   $('#gmDiag').hidden = false;
-  $('#gmDiag').textContent = `Garmin last sent your data: ${ago(d.lastPush)} (${d.pushedRuns} runs of ${d.pushed} activities). Saved runs: ${d.stored}. History request: ${d.backfill ? ago(d.backfill) + (d.backfillErr ? ', failed (' + d.backfillErr + ')' : ', accepted') : 'not yet'}. Any Garmin data received: ${ago(d.anyPush)}. Permissions: ${(gm.perms || []).join(', ') || 'none'}.`;
+  $('#gmDiag').textContent = `Garmin last sent your data: ${ago(d.lastPush)} (${d.pushedRuns} runs of ${d.pushed} activities). Saved runs: ${d.stored}. History request: ${d.backfillNow || (d.backfill ? ago(d.backfill) + (d.backfillErr ? ', refused (' + d.backfillErr + ' ' + d.backfillMsg + ')' : ', accepted') : 'not yet')}. Any Garmin data received: ${ago(d.anyPush)}. Permissions: ${(gm.perms || []).join(', ') || 'none'}.`;
 };
 $('#gmFb').onchange = async e => {
   try { await fetch('/api/garmin/settings', { method: 'POST', headers: await authed(), body: JSON.stringify({ feedback: e.target.checked }) }); gm.feedback = e.target.checked; setStatus('#gmStatus', e.target.checked ? 'Claude can now use your Garmin runs for feedback and coaching.' : 'Runs from Garmin won’t be sent to Claude.'); renderFeedback && curSession && renderFeedback(); }
