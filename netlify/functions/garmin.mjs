@@ -83,11 +83,12 @@ async function addRuns(S, uid, list) {
 // Ask Garmin to resend the last 30 days of activities (they arrive at the push endpoint, like new ones),
 // so runs from before you connected tick off too. At most once every 6 hours per person.
 async function backfill(S, uid, link) {
-  if (link.bf && link.bf > Date.now() - 6 * 3600_000) return { ok: true, skipped: true };
+  if (link.bf && link.bf > Date.now() - (link.bfErr ? 600_000 : 6 * 3600_000)) return { ok: true, skipped: true };
   const end = Math.floor(Date.now() / 1000), start = end - 30 * 86400;
   const res = await fetch(`${API}/backfill/activities?summaryStartTimeInSeconds=${start}&summaryEndTimeInSeconds=${end}`, { headers: { Authorization: 'Bearer ' + await accessFor(S, uid, link) } });
-  if (!res.ok && res.status !== 409) { console.error('garmin backfill', res.status); return { ok: false, status: res.status }; }
-  link.bf = Date.now(); await S.setJSON('link/' + uid, link);
+  const text = res.ok ? '' : (await res.text().catch(() => '')).slice(0, 200);
+  link.bf = Date.now(); link.bfErr = res.ok || res.status === 409 ? 0 : res.status; link.bfMsg = text; await S.setJSON('link/' + uid, link);
+  if (link.bfErr) { console.error('garmin backfill', res.status, text); return { ok: false, status: res.status, message: text }; }
   return { ok: true };
 }
 async function forget(S, uid, gid) {
@@ -101,9 +102,11 @@ export default async (req) => {
   if (action === 'push') {
     if (req.method !== 'POST') return json({ ok: true });
     if (!on()) return json({ ok: true }); // nothing to store into yet
-    const body = await readJSON(req, 2_000_000).catch(() => null);
+    const body = await readJSON(req, 5_000_000).catch(e => { console.error('garmin push body', e.message); return null; });
     if (!body) return json({ ok: true });
     const S = await store();
+    // a little bookkeeping so the app can show whether Garmin is sending anything (no personal data)
+    await S.setJSON('meta/lastPush', { t: Date.now(), keys: Object.keys(body).slice(0, 10), n: Object.values(body).reduce((a, v) => a + (Array.isArray(v) ? v.length : 0), 0) }).catch(() => {});
     const uidOf = async gid => gid ? await S.get('user/' + gid, { type: 'text' }) : null;
     try {
       // Deregistrations: Garmin doesn't sign webhooks, so check our token really was revoked before deleting,
@@ -131,7 +134,11 @@ export default async (req) => {
           byUser.get(uid).push(...(Array.isArray(list) ? list : []).map(toRun));
         } else byUser.get(uid).push(toRun(a));
       }
-      for (const [uid, runs] of byUser) if (runs.some(Boolean)) await addRuns(S, uid, runs);
+      for (const [uid, runs] of byUser) {
+        const link = await S.get('link/' + uid, { type: 'json' });
+        if (link) { link.lastPush = Date.now(); link.pushed = (link.pushed || 0) + runs.length; link.pushedRuns = (link.pushedRuns || 0) + runs.filter(Boolean).length; await S.setJSON('link/' + uid, link); }
+        if (runs.some(Boolean)) await addRuns(S, uid, runs);
+      }
     } catch (e) { console.error('garmin push', e.message); }
     return json({ ok: true }); // always 200, or Garmin keeps retrying
   }
@@ -170,7 +177,10 @@ export default async (req) => {
     if (!link) return json({ on: true, connected: false });
     const since = Number(new URL(req.url).searchParams.get('since')) || 0;
     const runs = ((await S.get('runs/' + user.id, { type: 'json' })) || []).filter(r => r.t > since);
-    return json({ on: true, connected: true, since: link.since, feedback: !!link.feedback, perms: link.perms || [], runs });
+    const last = await S.get('meta/lastPush', { type: 'json' }).catch(() => null);
+    return json({ on: true, connected: true, since: link.since, feedback: !!link.feedback, perms: link.perms || [], runs,
+      diag: { lastPush: link.lastPush || 0, pushed: link.pushed || 0, pushedRuns: link.pushedRuns || 0, stored: ((await S.get('runs/' + user.id, { type: 'json' })) || []).length,
+        backfill: link.bf || 0, backfillErr: link.bfErr || 0, backfillMsg: link.bfMsg || '', anyPush: last ? last.t : 0, anyPushKeys: last ? last.keys : [] } });
   }
   if (req.method !== 'POST') return json({ error: 'POST only' }, 405);
   if (action === 'start') {

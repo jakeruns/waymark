@@ -627,7 +627,7 @@ async function garminPull(say) {
   const data = res && res.ok ? await res.json().catch(() => null) : null;
   if (!data) return;
   if (!data.connected && gm.connected === false && (runs.some(fromGarmin) || Object.values(done).some(fromGarmin))) purgeGarmin(); // disconnected in Garmin Connect
-  gm = { on: !!data.on, connected: !!data.connected, feedback: !!data.feedback, since: data.since };
+  gm = { on: !!data.on, connected: !!data.connected, feedback: !!data.feedback, since: data.since, diag: data.diag, perms: data.perms };
   renderGarmin();
   let asked = false;
   if (data.connected && !store.get('garminBackfill', false)) { // runs from before connecting: ask once on each device
@@ -676,7 +676,14 @@ $('#gmOut').onclick = async e => {
   try { await fetch('/api/garmin/disconnect', { method: 'POST', headers: await authed() }); gm.connected = false; purgeGarmin(); renderGarmin(); route(); setStatus('#gmStatus', 'Disconnected. Your Garmin data is deleted from Waymark, including this device. Sessions it ticked off stay ticked.'); }
   catch (err) { setStatus('#gmStatus', 'Could not disconnect: ' + err.message, true); }
 };
-$('#gmSync').onclick = () => garminPull(true);
+$('#gmSync').onclick = async () => {
+  store.set('garminBackfill', false); // a manual check also asks Garmin to resend recent runs
+  await garminPull(true);
+  const d = gm.diag; if (!d) return;
+  const ago = t => !t ? 'never' : t > Date.now() - 90e3 ? 'just now' : Math.round((Date.now() - t) / 60e3) + ' min ago';
+  $('#gmDiag').hidden = false;
+  $('#gmDiag').textContent = `Garmin last sent your data: ${ago(d.lastPush)} (${d.pushedRuns} runs of ${d.pushed} activities). Saved runs: ${d.stored}. History request: ${d.backfill ? ago(d.backfill) + (d.backfillErr ? ', failed (' + d.backfillErr + ')' : ', accepted') : 'not yet'}. Any Garmin data received: ${ago(d.anyPush)}. Permissions: ${(gm.perms || []).join(', ') || 'none'}.`;
+};
 $('#gmFb').onchange = async e => {
   try { await fetch('/api/garmin/settings', { method: 'POST', headers: await authed(), body: JSON.stringify({ feedback: e.target.checked }) }); gm.feedback = e.target.checked; setStatus('#gmStatus', e.target.checked ? 'Claude can now use your Garmin runs for feedback and coaching.' : 'Runs from Garmin won’t be sent to Claude.'); renderFeedback && curSession && renderFeedback(); }
   catch (err) { setStatus('#gmStatus', err.message, true); }

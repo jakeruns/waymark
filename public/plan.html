@@ -355,6 +355,7 @@ main{width:100%;max-width:1184px;margin:0 auto;padding:24px 32px 48px;gap:16px}
         <div id="gmOn" hidden>
           <p style="margin:0">Connected to Garmin Connect<span class="sub" id="gmSince"></span></p>
           <label class="sub" style="display:flex;gap:10px;align-items:flex-start;margin-top:12px"><input type="checkbox" id="gmFb" style="width:20px;height:20px;margin-top:2px;flex:none"><span>Let Claude use my Garmin runs for run feedback and the coach. Off by default. When on, a run's distance, time and splits go to Claude (Anthropic) only when you ask about it or chat with the coach. Never used to train AI. <a href="/privacy.html#ai">How Waymark uses AI</a></span></label>
+          <p class="sub" id="gmDiag" hidden style="font-size:13px;margin:10px 0 0"></p>
           <div class="row" style="margin-top:12px"><button type="button" id="gmSync">Check for new runs</button><button type="button" id="gmOut">Disconnect Garmin</button></div>
         </div>
         <p class="status" id="gmStatus" role="status"></p>

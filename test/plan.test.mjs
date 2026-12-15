@@ -372,7 +372,7 @@ test('garmin: connect with PKCE, runs arrive by push and ping, disconnect revoke
     // disconnect: tells Garmin, deletes everything
     assert.equal((await call('disconnect', { method: 'POST', headers: me })).status, 200);
     assert.ok(log.some(x => x.url.endsWith('/user/registration')));
-    assert.equal([...mem.keys()].filter(k => k.startsWith('garmin:') && !k.startsWith('garmin:pkce')).length, 0);
+    assert.equal([...mem.keys()].filter(k => k.startsWith('garmin:') && !k.startsWith('garmin:pkce') && !k.startsWith('garmin:meta')).length, 0);
     // deregistration from Garmin's side does the same
     const { url: url2 } = await (await call('start', { method: 'POST', headers: me })).json();
     await call(`callback?code=good-code&state=${new URL(url2).searchParams.get('state')}`);
