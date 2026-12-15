@@ -239,6 +239,52 @@
     const med = pacesS.length ? pacesS[Math.floor(pacesS.length / 2)] : null;
     return { weeklyKm: r1(total / 8), longest: r1(Math.max(...recent.map(a => a.km))), easy: med ? fmtPace(med).replace('/km', '') : null, runs: recent.length, from: isoDay(from), to: isoDay(end), stale: now - end > 14 * DAY_MS };
   }
+  // ---------- race predictions and heart rate zones (all on the device) ----------
+  // Riegel: T2 = T1 x (D2 / D1)^1.06, from your best recent effort over enough distance.
+  const runLike = a => a && a.km >= 1 && a.km < 120 && a.sec > 0 && a.sec / a.km > 150 && a.sec / a.km < 900;
+  function predict(acts, now, days = 120) {
+    const runs = (acts || []).filter(runLike); if (!runs.length) return null;
+    const last = Math.max(...runs.map(a => a.t)), end = Math.min(now, last + DAY_MS), from = end - days * DAY_MS;
+    const recent = runs.filter(a => a.t > from && a.t <= end);
+    const out = {};
+    for (const [key, R] of Object.entries(RACES)) {
+      const D = key === 'half' ? 21.0975 : key === 'marathon' ? 42.195 : R.km;
+      let best = null;
+      for (const a of recent) {
+        if (a.km < Math.max(3, D / 4)) continue; // too short to say much about this distance
+        const sec = a.sec * Math.pow(D / a.km, 1.06);
+        if (!best || sec < best.sec) best = { sec: Math.round(sec), from: { t: a.t, km: r1(a.km), sec: Math.round(a.sec) } };
+      }
+      if (best) out[key] = { ...best, name: R.name, pace: fmtPace(best.sec / D).replace('/km', ''), time: fmtTime(Math.round(best.sec)) };
+    }
+    return Object.keys(out).length ? { races: out, runs: recent.length, from: isoDay(from), to: isoDay(end), stale: now - end > 21 * DAY_MS } : null;
+  }
+  const ZONES = [['Zone 1', 'Warm up', 0.5], ['Zone 2', 'Easy', 0.6], ['Zone 3', 'Aerobic', 0.7], ['Zone 4', 'Threshold', 0.8], ['Zone 5', 'Maximum', 0.9]];
+  // Max heart rate from the last year of runs, ignoring a lone spike (a strap glitch reads high).
+  function maxHr(acts, now) {
+    const mx = (acts || []).filter(a => a && a.mx && a.t > now - 365 * DAY_MS).map(a => a.mx).sort((a, b) => b - a);
+    if (!mx.length) return null;
+    return mx.length > 1 && mx[0] - mx[1] > 4 ? mx[1] : mx[0];
+  }
+  // Five zones as % of max (Garmin's default), or of heart rate reserve when resting HR is known.
+  function hrZones(max, rest) {
+    if (!(max >= 120 && max <= 230)) return null;
+    const useRest = rest >= 30 && rest < max - 40;
+    const at = f => Math.round(useRest ? rest + f * (max - rest) : f * max);
+    return ZONES.map(([name, label, lo], i) => ({ name, label, lo: at(lo), hi: i < 4 ? at(ZONES[i + 1][2]) - 1 : max }));
+  }
+  const zoneOf = (zones, hr) => { if (!zones || !hr) return -1; for (let i = zones.length - 1; i >= 0; i--) if (hr >= zones[i].lo) return i; return -1; };
+  // How your recent runs spread across zones, and where your easier runs sit.
+  function hrSpread(acts, zones, now) {
+    if (!zones) return null;
+    const recent = (acts || []).filter(a => runLike(a) && a.hr && a.t > now - 56 * DAY_MS);
+    if (recent.length < 3) return null;
+    const count = [0, 0, 0, 0, 0]; for (const a of recent) { const z = zoneOf(zones, a.hr); if (z >= 0) count[z]++; }
+    const paces = recent.map(a => a.sec / a.km).sort((a, b) => a - b), mid = paces[Math.floor(paces.length / 2)];
+    const easy = recent.filter(a => a.sec / a.km >= mid).map(a => a.hr).sort((a, b) => a - b);
+    const easyHr = easy[Math.floor(easy.length / 2)];
+    return { runs: recent.length, count, easyHr, easyZone: zoneOf(zones, easyHr) };
+  }
   // The uploaded run that best matches a session's date (same day, then the day either side).
   function matchRun(acts, date, km) {
     const t = parseDay(date); if (t == null) return null;
@@ -252,5 +298,5 @@
     return best;
   }
 
-  root.WaymarkPlan = { DAYS, DAY_NAMES, RACES, TYPES, EFFORTS, MIN_WEEKS, MAX_WEEKS, parsePace, parseTime, fmtPace, fmtTime, paces, framework, standardWeek, checkWeek, cleanWorkout, workoutTitle, wkTotal, sessionLink, fitness, matchRun, isoDay, parseDay, dow, DAY_MS };
+  root.WaymarkPlan = { DAYS, DAY_NAMES, RACES, TYPES, EFFORTS, MIN_WEEKS, MAX_WEEKS, parsePace, parseTime, fmtPace, fmtTime, paces, framework, standardWeek, checkWeek, cleanWorkout, workoutTitle, wkTotal, sessionLink, fitness, matchRun, predict, maxHr, hrZones, zoneOf, hrSpread, isoDay, parseDay, dow, DAY_MS };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

@@ -70,6 +70,10 @@
     for (const q of pts) { if (!last || hav(last, q) >= 20) { out.push([+q[1].toFixed(5), +q[0].toFixed(5), q[3] == null || !Number.isFinite(q[3]) ? null : Math.round(q[3] * 10) / 10]); last = q; } }
     return out;
   }
+  // Heart rate fields we trust: a believable bpm, else nothing.
+  const bpm = x => { x = Math.round(+x); return x >= 60 && x <= 230 ? x : undefined; };
+  const withHr = (o, hr, mx) => { hr = bpm(hr); mx = bpm(mx); if (hr) o.hr = hr; if (mx && (!hr || mx >= hr)) o.mx = mx; return o; };
+
   function parseGPX(text, name, wantTrack) {
     const type = (/<type>([^<]*)<\/type>/i.exec(text) || [])[1] || '';
     if (type && NOT_RUN.test(type) && !RUN.test(type)) return [];
@@ -83,6 +87,7 @@
       pts.push([lat, lon, t, ele]);
     }
     if (pts.length < 2) return [];
+    const hrs = [...text.matchAll(/<(?:\w+:)?hr>(\d{2,3})<\/(?:\w+:)?hr>/g)].map(m => bpm(m[1])).filter(Boolean);
     let d = 0, moving = 0;
     for (let i = 1; i < pts.length; i++) {
       const step = hav(pts[i - 1], pts[i]); d += step;
@@ -91,7 +96,7 @@
     }
     const t0 = pts[0][2], t1 = pts[pts.length - 1][2];
     const sec = moving || (t1 - t0) / 1000;
-    return Number.isFinite(t0) && sec > 0 ? [{ t: t0, km: d / 1000, sec, name, ...(wantTrack ? { pts: thin(pts) } : {}) }] : [];
+    return Number.isFinite(t0) && sec > 0 ? [withHr({ t: t0, km: d / 1000, sec, name, ...(wantTrack ? { pts: thin(pts) } : {}) }, hrs.length ? hrs.reduce((a, b) => a + b, 0) / hrs.length : 0, hrs.length ? Math.max(...hrs) : 0)] : [];
   }
 
   function parseTCX(text, name, wantTrack) {
@@ -99,12 +104,14 @@
     for (const a of text.match(/<Activity\b[\s\S]*?<\/Activity>/g) || []) {
       const sport = (/Sport="([^"]*)"/.exec(a) || [])[1] || '';
       if (sport && !RUN.test(sport)) continue;
-      let km = 0, sec = 0, t = null; const laps = [];
+      let km = 0, sec = 0, t = null, hrSum = 0, hrSec = 0, mx = 0; const laps = [];
       for (const lap of a.match(/<Lap\b[\s\S]*?<\/Lap>/g) || []) {
         if (t == null) t = Date.parse((/StartTime="([^"]+)"/.exec(lap) || [])[1]);
         const head = lap.split(/<Track>/)[0];
         const ls = +((/<TotalTimeSeconds>([\d.]+)</.exec(head) || [])[1] || 0), lk = +((/<DistanceMeters>([\d.]+)</.exec(head) || [])[1] || 0) / 1000;
         sec += ls; km += lk; if (lk > 0 && ls > 0) laps.push([+lk.toFixed(3), +ls.toFixed(1)]);
+        const ah = bpm((/<AverageHeartRateBpm>\s*<Value>(\d+)</.exec(head) || [])[1]), mh = bpm((/<MaximumHeartRateBpm>\s*<Value>(\d+)</.exec(head) || [])[1]);
+        if (ah && ls > 0) { hrSum += ah * ls; hrSec += ls; } if (mh) mx = Math.max(mx, mh);
       }
       let pts;
       if (wantTrack) {
@@ -115,12 +122,12 @@
         }
         pts = thin(pts);
       }
-      if (Number.isFinite(t) && km > 0 && sec > 0) out.push({ t, km, sec, name, ...(laps.length > 1 ? { laps: laps.slice(0, 40) } : {}), ...(pts ? { pts } : {}) });
+      if (Number.isFinite(t) && km > 0 && sec > 0) out.push(withHr({ t, km, sec, name, ...(laps.length > 1 ? { laps: laps.slice(0, 40) } : {}), ...(pts ? { pts } : {}) }, hrSec ? hrSum / hrSec : 0, mx));
     }
     return out;
   }
 
-  // FIT: reads the session summary (message 18): start time, sport, timer time, distance.
+  // FIT: reads the session summary (message 18): start time, sport, timer time, distance, average and max heart rate.
   function parseFIT(bytes, name, wantTrack) {
     const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     if (bytes.length < 14) return [];
@@ -173,7 +180,7 @@
         const sport = v[5], dist = v[9], time = v[8] ?? v[7], start = v[2];
         const ok = x => x != null && x !== 0xffffffff;
         if ((sport === 1 || sport == null || sport === 0xff) && ok(dist) && ok(time) && ok(start))
-          out.push({ t: (start + FIT_EPOCH) * 1000, km: dist / 100000, sec: time / 1000, name });
+          out.push(withHr({ t: (start + FIT_EPOCH) * 1000, km: dist / 100000, sec: time / 1000, name }, v[16] !== 0xff ? v[16] : 0, v[17] !== 0xff ? v[17] : 0));
       }
       return q;
     }
@@ -199,7 +206,7 @@
     const head = rows[0].map(h => h.trim());
     const col = n => head.indexOf(n), cols = n => head.map((h, i) => h === n ? i : -1).filter(i => i >= 0);
     const iDate = col('Activity Date'), iType = col('Activity Type'), iName = col('Activity Name');
-    const dists = cols('Distance'), moving = cols('Moving Time'), elapsed = cols('Elapsed Time');
+    const dists = cols('Distance'), moving = cols('Moving Time'), elapsed = cols('Elapsed Time'), avgHr = cols('Average Heart Rate'), maxHr = cols('Max Heart Rate');
     if (iDate < 0 || !dists.length) return [];
     const out = [];
     for (const r of rows.slice(1)) {
@@ -209,7 +216,7 @@
       let m = dists.length > 1 ? num(dists[dists.length - 1]) : NaN;
       if (!(m > 0)) m = num(dists[0]) * 1000; // only the km column
       const sec = num(moving[moving.length - 1]) || num(elapsed[elapsed.length - 1]) || num(elapsed[0]);
-      if (Number.isFinite(t) && m > 0 && sec > 0) out.push({ t, km: m / 1000, sec, name: (r[iName] || '').slice(0, 60) });
+      if (Number.isFinite(t) && m > 0 && sec > 0) out.push(withHr({ t, km: m / 1000, sec, name: (r[iName] || '').slice(0, 60) }, avgHr.length ? num(avgHr[avgHr.length - 1]) : 0, maxHr.length ? num(maxHr[maxHr.length - 1]) : 0));
     }
     return out;
   }
@@ -231,7 +238,7 @@
         const km = dm / 1000, pace = s / km;
         if (km >= 0.5 && km <= 150 && pace >= 150 && pace <= 900 && (!best || Math.abs(pace - 330) < Math.abs(best.sec / best.km - 330))) best = { km, sec: s };
       }
-      if (best && Number.isFinite(t)) out.push({ t, ...best, name: String(a.name || '').slice(0, 60) });
+      if (best && Number.isFinite(t)) out.push(withHr({ t, ...best, name: String(a.name || '').slice(0, 60) }, a.averageHR ?? a.avgHr, a.maxHR ?? a.maxHr));
     }
     return out;
   }

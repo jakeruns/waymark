@@ -289,3 +289,37 @@ test('usage counts: hit records an event per device per day; stats are owner-onl
     assert.equal(today.devices, 2); assert.equal(today.events.visit, 2); assert.equal(today.events.search, 1);
   } finally { delete globalThis.__testGetStore; delete process.env.OWNER_EMAIL; delete process.env.SUPABASE_URL; delete process.env.SUPABASE_ANON_KEY; }
 });
+
+test('fitness: heart rate read from Strava CSV, Garmin JSON and GPX', () => {
+  const csv = 'Activity ID,Activity Date,Activity Name,Activity Type,Elapsed Time,Distance,Max Heart Rate,Moving Time,Distance,Average Heart Rate\n1,"Dec 1, 2026, 7:00:00 AM",Morning,Run,1800,5.0,181,1750,5000,152\n';
+  const s = F.parseStravaCSV(csv)[0];
+  assert.equal(s.hr, 152); assert.equal(s.mx, 181);
+  const g = F.parseGarminJSON(JSON.stringify([{ summarizedActivitiesExport: [{ activityType: 'running', startTimeGmt: Date.UTC(2026, 11, 2), distance: 1000000, duration: 3000000, averageHR: 149, maxHR: 400 }] }]))[0];
+  assert.equal(g.hr, 149); assert.equal(g.mx, undefined, 'a 400 bpm reading is a glitch');
+  const gpx = '<gpx><trk><trkseg>' + [0, 1, 2].map(i => `<trkpt lat="51.5" lon="${-0.1 + i * 0.01}"><time>2026-12-03T07:0${i}:00Z</time><extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>${140 + i * 10}</gpxtpx:hr></gpxtpx:TrackPointExtension></extensions></trkpt>`).join('') + '</trkseg></trk></gpx>';
+  const r = F.parseGPX(gpx, 'a.gpx')[0];
+  assert.equal(r.hr, 150); assert.equal(r.mx, 160);
+});
+
+test('fitness: race predictions from best effort, zones from max heart rate', () => {
+  const now = Date.UTC(2026, 11, 15), day = 864e5;
+  const runs = [
+    { t: now - 3 * day, km: 10, sec: 50 * 60, hr: 165, mx: 186 },   // a hard 10K in 50:00
+    { t: now - 5 * day, km: 6, sec: 6 * 360, hr: 145, mx: 160 },     // easy 6:00/km
+    { t: now - 8 * day, km: 8, sec: 8 * 370, hr: 147, mx: 199 },     // strap spike
+    { t: now - 400 * day, km: 5, sec: 20 * 60, hr: 170, mx: 190 }    // too old
+  ];
+  const p = P.predict(runs, now);
+  assert.equal(p.races['10k'].time, '50:00');
+  assert.equal(p.races['5k'].time, '23:59'); // the 10K effort scaled down; the easy 6 km gives a slower one
+  assert.ok(/^1:5\d:\d\d$/.test(p.races.half.time), p.races.half.time);
+  assert.equal(p.races.marathon, undefined, 'too far to guess a marathon from 10 km');
+  assert.equal(P.maxHr(runs, now), 186, 'a lone spike is ignored');
+  const z = P.hrZones(190);
+  assert.deepEqual(z.map(x => [x.lo, x.hi]), [[95, 113], [114, 132], [133, 151], [152, 170], [171, 190]]);
+  const zr = P.hrZones(190, 50);
+  assert.equal(zr[1].lo, 134); // 50 + 0.6 x 140
+  const sp = P.hrSpread(runs, z, now);
+  assert.equal(sp.runs, 3); assert.equal(sp.easyZone, 2);
+  assert.equal(P.hrZones(90), null);
+});

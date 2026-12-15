@@ -97,6 +97,19 @@ input:focus-visible,button:focus-visible,a:focus-visible,textarea:focus-visible{
 input[type=date]{-webkit-appearance:none;appearance:none;display:block;max-width:100%;height:44px;line-height:26px;text-align:left}
 input[type=date]::-webkit-date-and-time-value{text-align:left;margin:0}
 .grid2>label,.grid3>label{min-width:0;overflow:hidden}
+.fitbtn{display:grid;gap:2px;padding:14px 16px;border-radius:12px;background:var(--panel);border:1px solid var(--line);color:var(--ink);text-decoration:none}.fitbtn span{font-size:14px;color:var(--sub)}
+.preds{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:10px}
+.pred{border:1px solid var(--line);border-radius:12px;padding:12px;background:var(--chip)}.pred small{display:block;color:var(--sub);font-size:13px;font-weight:600}.pred b{display:block;font:700 30px/1.1 "Barlow Condensed",sans-serif}.pred span{color:var(--sub);font-size:14px}
+.pred.mine{border:2px solid var(--run);padding:11px}
+.zones{display:grid;gap:6px;margin-top:10px}
+.zone{display:grid;grid-template-columns:76px 1fr auto;gap:10px;align-items:center;font-size:15px}.zone b{font-weight:700}.zone .zb{height:26px;border-radius:7px;display:flex;align-items:center;padding:0 8px;color:#fff;font-size:13px;font-weight:600;min-width:0;white-space:nowrap}
+.zone .n{color:var(--sub);font-size:14px;min-width:68px;text-align:right}
+.z0{background:#8a99ad}.z1{background:#2f80ed}.z2{background:#1f9d6b}.z3{background:#e08a00}.z4{background:#d23b1e}
+.hrin{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}.hrin label{font-size:13px;color:var(--sub)}
+#fitUpStatus:empty{display:none}
+#vFitness h2{margin:0;font:700 24px/1.15 "Barlow Condensed",sans-serif}
+#vFitness .tip{margin-top:12px;padding:10px 12px;border-radius:10px;background:var(--park2);font-size:15px}
+@media (min-width:900px){#vFitness main{grid-template-columns:1fr 1fr;align-items:start}#vFitness .top{padding-inline:max(32px,calc((100vw - 1120px)/2))}.preds{grid-template-columns:repeat(4,minmax(0,1fr))}#fitEmpty{grid-column:1/-1}}
 /* Laptop and desktop: use the width instead of a phone-sized column */
 @media (hover:hover){button:not(:disabled):hover{filter:brightness(.96)}button.big:not(:disabled):hover,button.primary:not(:disabled):hover{filter:brightness(1.1)}a.day:hover{border-color:var(--run)}.filebtn:hover{background:var(--park2)}}
 @media (min-width:900px){
@@ -175,7 +188,7 @@ main{width:100%;max-width:1184px;margin:0 auto;padding:24px 32px 48px;gap:16px}
   <!-- 2. The week -->
   <section id="vWeek" hidden>
     <div class="top">
-      <div class="bar"><a href="/">‹ Routes</a><span style="display:flex;gap:18px"><a href="#coach">Coach</a><a href="#account" class="acctLink" hidden>Sign in</a><a href="#setup">Goal</a></span></div>
+      <div class="bar"><a href="/">‹ Routes</a><span style="display:flex;gap:18px"><a href="#coach">Coach</a><a href="#fitness">Fitness</a><a href="#account" class="acctLink" hidden>Sign in</a><a href="#setup">Goal</a></span></div>
       <span id="wkRace" style="font-size:14px;opacity:.9"></span>
       <h1 id="wkTitle"></h1>
       <div class="meta" id="wkMeta"></div>
@@ -187,6 +200,7 @@ main{width:100%;max-width:1184px;margin:0 auto;padding:24px 32px 48px;gap:16px}
       <div id="dayList" style="display:grid;gap:8px"></div>
       <div class="side">
         <a class="coachbtn" href="#coach"><b>Ask your coach</b><span>Questions about your training, or change your plan</span></a>
+        <a class="fitbtn" href="#fitness"><b>Your fitness</b><span>Race time predictions and heart rate zones</span></a>
         <label class="filebtn" for="runFiles">Upload runs to tick them off</label>
         <input type="file" id="runFiles" multiple accept=".zip,.fit,.gpx,.tcx,.gz,.csv,.json" hidden>
         <p class="status" id="weekStatus" role="status"></p>
@@ -250,6 +264,40 @@ main{width:100%;max-width:1184px;margin:0 auto;padding:24px 32px 48px;gap:16px}
   </section>
 
   <!-- Account -->
+  <!-- Fitness: race predictions and heart rate zones, worked out on this device -->
+  <section id="vFitness" hidden>
+    <div class="top">
+      <div class="bar"><a id="fitBack" href="#">‹ Back</a><label class="topbtn" for="fitUp" style="cursor:pointer">Upload runs</label></div>
+      <h1>Your fitness</h1>
+      <span style="font-size:15px;opacity:.92">From the runs you upload from Garmin or Strava. Worked out on this device.</span>
+    </div>
+    <main>
+      <input type="file" id="fitUp" multiple accept=".zip,.fit,.gpx,.tcx,.gz,.csv,.json" hidden>
+      <p class="status" id="fitUpStatus" role="status"></p>
+      <div class="card" id="fitEmpty" hidden>
+        <h2>Upload your runs to start</h2>
+        <p class="sub">Your Garmin or Strava export (the whole zip is fine), or a few .fit, .gpx or .tcx runs. Files are read on your phone and never uploaded.</p>
+        <label class="filebtn" for="fitUp" style="margin-top:12px">Choose files</label>
+      </div>
+      <div class="card" id="predCard" hidden>
+        <h2>Race time predictions</h2>
+        <div class="preds" id="preds"></div>
+        <p class="sub" id="predFrom"></p>
+        <button type="button" class="primary" id="useGoal" hidden style="margin-top:12px"></button>
+      </div>
+      <div class="card" id="hrCard" hidden>
+        <h2>Heart rate zones</h2>
+        <p class="sub" id="hrFrom"></p>
+        <div class="hrin">
+          <div><label for="hrMax">Max heart rate</label><input type="number" id="hrMax" inputmode="numeric" min="120" max="230"></div>
+          <div><label for="hrRest">Resting heart rate (optional)</label><input type="number" id="hrRest" inputmode="numeric" min="30" max="100" placeholder="e.g. 52"></div>
+        </div>
+        <div class="zones" id="zones"></div>
+        <div class="tip" id="hrTip" hidden></div>
+      </div>
+    </main>
+  </section>
+
   <section id="vAccount" hidden>
     <div class="top">
       <div class="bar"><a id="acctBack" href="#">‹ Back</a><span>Account</span></div>

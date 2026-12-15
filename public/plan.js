@@ -22,7 +22,13 @@ let runs = store.get('planRuns', []);
 const A = window.WaymarkAccount;
 let afterSignIn = null; // where to go once signed in
 function reloadState() { plan = store.get('plan', null); done = store.get('planDone', {}); runs = store.get('planRuns', []); setup = { ...defaultSetup(), ...store.get('planSetup', {}) }; coach = store.get('coach', []); }
-const saveRuns = () => { runs = runs.sort((a, b) => b.t - a.t).slice(0, 3000); store.set('planRuns', runs.map(r => ({ t: r.t, km: +r.km.toFixed(2), sec: Math.round(r.sec) }))); };
+// Runs from several files of one export can repeat (summary + .fit): keep one per start time, with heart rate when any copy has it.
+const saveRuns = () => {
+  const by = new Map();
+  for (const r of runs) { const k = Math.round(r.t / 120000), o = by.get(k); if (!o) by.set(k, { ...r }); else { o.hr = o.hr || r.hr; o.mx = o.mx || r.mx; } }
+  runs = [...by.values()].sort((a, b) => b.t - a.t).slice(0, 3000);
+  store.set('planRuns', runs.map(r => ({ t: r.t, km: +r.km.toFixed(2), sec: Math.round(r.sec), ...(r.hr ? { hr: r.hr } : {}), ...(r.mx ? { mx: r.mx } : {}) })));
+};
 
 // ---------- 1. goal ----------
 function defaultSetup() {
@@ -356,11 +362,12 @@ $('#oneRun').onchange = async e => {
 };
 
 // ---------- screens ----------
-function show(id) { ['#vSetup', '#vWeek', '#vSession', '#vAccount', '#vCoach'].forEach(v => { $(v).hidden = v !== id; }); window.scrollTo(0, 0); }
+function show(id) { ['#vSetup', '#vWeek', '#vSession', '#vAccount', '#vCoach', '#vFitness'].forEach(v => { $(v).hidden = v !== id; }); window.scrollTo(0, 0); }
 function route() {
   const h = location.hash;
   if (h === '#account') { show('#vAccount'); renderAccount(); return; }
   if (h === '#coach' && plan) { show('#vCoach'); renderCoach(); return; }
+  if (h === '#fitness') { show('#vFitness'); renderFitness(); return; }
   if (!plan || h === '#setup') { show('#vSetup'); renderSetup(); $('#build').textContent = plan ? 'Rebuild my plan' : 'Build my plan'; return; }
   let m = /^#s(\d{4}-\d{2}-\d{2})$/.exec(h);
   if (m) { show('#vSession'); renderSession(m[1]); return; }
@@ -452,8 +459,83 @@ $('#coachClear').onclick = e => {
 };
 
 // ---------- account ----------
+// ---------- fitness: race predictions and heart rate zones ----------
+let hrSet = store.get('hrSet', {});
+function renderFitness() {
+  hrSet = store.get('hrSet', {});
+  $('#fitBack').href = lastView === '#fitness' || lastView === '#account' ? '#' : lastView;
+  const now = Date.now(), pr = P.predict(runs, now);
+  $('#fitEmpty').hidden = !!runs.length;
+  $('#predCard').hidden = !pr;
+  if (pr) {
+    const mine = setup.race;
+    $('#preds').innerHTML = ['5k', '10k', 'half', 'marathon'].filter(k => pr.races[k]).map(k => {
+      const r = pr.races[k];
+      return `<div class="pred${k === mine ? ' mine' : ''}"><small>${esc(r.name)}${k === mine ? ' · your race' : ''}</small><b>${r.time}</b><span>${r.pace}/km</span></div>`;
+    }).join('');
+    const src = [...new Map(Object.values(pr.races).map(r => [r.from.t, r.from])).values()];
+    $('#predFrom').textContent = `From your best effort${src.length > 1 ? 's' : ''} in the last 4 months: ` +
+      src.map(r => `${r.km} km on ${niceDate(P.isoDay(r.t - new Date(r.t).getTimezoneOffset() * 60000))} in ${P.fmtTime(r.sec)}`).join(', ') + '. ' +
+      'These assume you train for the distance, and the longer the race, the more it depends on your long runs. A recent race or hard parkrun gives the sharpest read.' + (pr.stale ? ' Your latest run is a while ago, so upload newer runs for a fresher read.' : '');
+    const p = pr.races[mine];
+    $('#useGoal').hidden = !p || setup.goal === p.time;
+    if (p) $('#useGoal').textContent = `Use ${p.time} as my ${p.name.toLowerCase()} goal`;
+  }
+  // heart rate
+  const est = P.maxHr(runs, now), max = +hrSet.max || est, rest = +hrSet.rest || 0;
+  const anyHr = runs.some(r => r.hr || r.mx);
+  $('#hrCard').hidden = !runs.length;
+  if (document.activeElement !== $('#hrMax')) $('#hrMax').value = max || '';
+  if (document.activeElement !== $('#hrRest')) $('#hrRest').value = rest || '';
+  $('#hrFrom').textContent = !anyHr ? 'No heart rate in your uploads yet. Upload again (the full Garmin export, .fit files, or Strava’s activities.csv) and it will be read, or type your max heart rate below.'
+    : hrSet.max ? `Using the max you set.${est ? ` The highest in your runs this year is ${est} bpm.` : ''}`
+    : est ? `Estimated from the highest heart rate in your runs this year (${est} bpm). Set your own if you know it from a lab or race.` : 'Type your max heart rate to see your zones.';
+  const zones = P.hrZones(max, rest), sp = P.hrSpread(runs, zones, now);
+  const total = sp ? Math.max(1, sp.count.reduce((a, b) => a + b, 0)) : 1, top = sp ? Math.max(1, ...sp.count) : 1;
+  $('#zones').innerHTML = zones ? zones.map((z, i) => `<div class="zone"><b>${z.name.replace('Zone ', 'Z')}<small style="display:block;font-weight:500;color:var(--sub);font-size:12px">${z.label}</small></b>` +
+    `<span class="zb z${i}" style="width:${sp ? Math.max(14, Math.round(100 * sp.count[i] / top)) : 100}%">${sp && sp.count[i] ? Math.round(100 * sp.count[i] / total) + '% of runs' : ''}</span>` +
+    `<span class="n">${z.lo}–${z.hi}</span></div>`).join('') : '';
+  const tip = $('#hrTip');
+  if (zones && sp && sp.easyHr) {
+    tip.hidden = false;
+    const z2 = zones[1];
+    tip.textContent = (sp.easyZone <= 1
+      ? `Your easier runs average ${sp.easyHr} bpm, in zone 2 or below. That’s just right for building fitness without wearing you out.`
+      : sp.easyZone === 2
+      ? `Your easier runs average ${sp.easyHr} bpm, in zone 3. That’s the top end of easy: fine if you can chat, but dropping towards zone 2 (${z2.lo}–${z2.hi} bpm) helps you recover for the hard days.`
+      : `Your easier runs average ${sp.easyHr} bpm, which is zone ${sp.easyZone + 1}. Easy runs work best in zone 2 (${z2.lo}–${z2.hi} bpm), so slowing down on easy days will help you recover for the hard ones.`)
+      + ` Bars show where your ${sp.runs} runs of the last 8 weeks averaged.` + (rest ? '' : ' Add your resting heart rate (your watch shows it) for zones that fit you better.');
+  } else tip.hidden = true;
+}
+const saveHr = () => { store.set('hrSet', hrSet); if (A && A.current()) A.push().catch(() => {}); };
+for (const id of ['hrMax', 'hrRest']) $('#' + id).addEventListener('change', () => {
+  const v = Math.round(+$('#' + id).value), key = id === 'hrMax' ? 'max' : 'rest';
+  if (!v) delete hrSet[key]; else if (key === 'max' ? v >= 120 && v <= 230 : v >= 30 && v <= 100) hrSet[key] = v; else { setStatus('#fitUpStatus', key === 'max' ? 'Max heart rate should be between 120 and 230.' : 'Resting heart rate should be between 30 and 100.', true); return; }
+  setStatus('#fitUpStatus', ''); saveHr(); renderFitness();
+});
+$('#useGoal').onclick = () => {
+  const p = P.predict(runs, Date.now()); const r = p && p.races[setup.race]; if (!r) return;
+  setup.goal = r.time; saveSetup();
+  setStatus('#fitUpStatus', plan ? `Goal set to ${r.time}. Rebuild your plan from Goal to train at the new paces.` : `Goal set to ${r.time}.`);
+  renderFitness();
+};
+$('#fitUp').onchange = async e => {
+  const files = [...e.target.files]; e.target.value = ''; if (!files.length) return;
+  setStatus('#fitUpStatus', 'Reading your runs on this device…');
+  try {
+    const acts = await F.readFiles(files, (i, n) => setStatus('#fitUpStatus', `Reading… ${i} of ${n} files`));
+    if (!acts.length) { setStatus('#fitUpStatus', 'No runs found in that file. Try the full export zip, or a few .fit or .gpx runs.', true); return; }
+    runs = [...acts, ...runs]; saveRuns();
+    if (plan) autoTick(acts);
+    const hr = acts.filter(a => a.hr).length;
+    setStatus('#fitUpStatus', `Read ${acts.length} run${acts.length > 1 ? 's' : ''}${hr ? `, ${hr} with heart rate` : ''}.`);
+    renderFitness();
+    if (A && A.current()) A.push().catch(() => {});
+    learnRoutes(files, () => {});
+  } catch (err) { setStatus('#fitUpStatus', 'Could not read that file: ' + err.message, true); }
+};
 let lastView = '#';
-addEventListener('hashchange', () => { if (location.hash !== '#account') lastView = location.hash || '#'; });
+addEventListener('hashchange', () => { if (location.hash !== '#account' && location.hash !== '#fitness') lastView = location.hash || '#'; });
 function renderAccount() {
   const s = A.current();
   $('#acctBack').href = lastView === '#account' ? '#' : lastView;
