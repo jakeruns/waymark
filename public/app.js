@@ -1484,6 +1484,7 @@ async function go(adjusting) {
     const stamp = Date.now().toString(36);
     routes.forEach((r, i) => { score(r, target); r.type = state.type; r.shape = state.shape; r.id = stamp + '-' + i; if (wkOn()) r.workout = { ...state.workout }; });
     routes.sort((a, b) => a.penalty - b.penalty);
+    if (state.dark && routes.some(r => !r.shut)) routes = routes.filter(r => !r.shut); // never suggest a park that's locked by now
     const uniq = []; for (const r of routes) if (!uniq.some(u => r.meet ? u.meet && u.meet.name === r.meet.name && Math.abs(u.distance - r.distance) < 30 : r.park ? u.park && u.park.name === r.park.name : Math.abs(u.distance - r.distance) < 30 && Math.abs(u.ascent - r.ascent) < 3)) uniq.push(r);
     state.results = uniq.slice(0, state.shape === 'parks' ? 4 : 3); state.sel = 0; state.view = 'find';
     // A route they already run at this distance goes first, then two fresh ones that don't just repeat it.
