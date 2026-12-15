@@ -260,7 +260,7 @@ async function renderNearby() {
   });
 }
 async function spineCandidate(plan, origin) {
-  const o = origin || [state.start[1], state.start[0]];
+  const o = Array.isArray(origin) ? origin : [state.start[1], state.start[0]];
   let w = WaymarkPlanner.waypoints(plan, o), f = null;
   for (let tries = 0; !f; tries++) { // a pin the router can't reach is dropped, up to 6 times
     const body = baseBody(w.pts); body.radiuses = w.radiuses;
@@ -1476,7 +1476,7 @@ async function go(adjusting) {
       const nRand = state.vias.length ? 0 : spines.length >= 3 ? (state.greenPref === 'low' ? 2 : 1) : plans.length ? (state.greenPref === 'high' ? 3 : 4) : CANDIDATES;
       setStatus(spines.length ? `Building ${spines.length} routes along ${[...new Set(spines.flatMap(p => p.names))].slice(0, 3).join(', ')}…`
         : plans.length ? `Building ${plans.length} green routes via nearby parks and paths, plus ${nRand} others…` : `Trying ${CANDIDATES} routes and checking distance, climb and surfaces…`);
-      const res = await Promise.allSettled([...spines.map(spineCandidate), ...plans.map(anchorCandidate), ...Array.from({ length: nRand }, (_, i) => candidate(i, target, seed, b0))]);
+      const res = await Promise.allSettled([...spines.map(p => spineCandidate(p)), ...plans.map(anchorCandidate), ...Array.from({ length: nRand }, (_, i) => candidate(i, target, seed, b0))]);
       routes = res.filter(x => x.status === 'fulfilled' && x.value).map(x => x.value);
       if (!routes.length) { const e = res.find(x => x.status === 'rejected'); throw e ? e.reason : new Error('No routes found'); }
     }

@@ -91,7 +91,7 @@ input:focus-visible,button:focus-visible,a:focus-visible,textarea:focus-visible{
 .msg .steps{white-space:normal}
 .msg .row{margin-top:8px}
 .msg small{display:block;color:var(--sub);margin-top:6px}
-.side{display:grid;gap:12px;align-content:start}.side p{margin:0}.side .status:empty{display:none}
+.side{display:grid;gap:12px;align-content:start}.coachside{display:none}@media (min-width:900px){.coachtop{display:none}.coachside{display:grid}}.side p{margin:0}.side .status:empty{display:none}
 .by{font-size:13px;color:var(--sub);text-align:center}
 [hidden]{display:none!important}
 /* iOS Safari gives date inputs a fixed native width and height: make them fit the grid like the other fields */
@@ -211,9 +211,10 @@ main{width:100%;max-width:1184px;margin:0 auto;padding:24px 32px 48px;gap:16px}
     <main>
       <div class="weeks" id="weeks"></div>
       <div class="note" id="wkNote" hidden></div>
+      <a class="coachbtn coachtop" href="#coach"><b>Ask your coach</b><span>Questions about your training, or change your plan</span></a>
       <div id="dayList" style="display:grid;gap:8px"></div>
       <div class="side">
-        <a class="coachbtn" href="#coach"><b>Ask your coach</b><span>Questions about your training, or change your plan</span></a>
+        <a class="coachbtn coachside" href="#coach"><b>Ask your coach</b><span>Questions about your training, or change your plan</span></a>
         <a class="fitbtn" href="#fitness"><b>Your fitness</b><span>Race time predictions and heart rate zones</span></a>
         <label class="filebtn" for="runFiles">Upload runs to tick them off</label>
         <input type="file" id="runFiles" multiple accept=".zip,.fit,.gpx,.tcx,.gz,.csv,.json" hidden>
