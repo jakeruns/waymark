@@ -177,10 +177,14 @@ export default async (req) => {
     if (!link) return json({ on: true, connected: false });
     const since = Number(new URL(req.url).searchParams.get('since')) || 0;
     const runs = ((await S.get('runs/' + user.id, { type: 'json' })) || []).filter(r => r.t > since);
+    if (!(link.perms || []).length || new URL(req.url).searchParams.get('perms')) { // ask Garmin what the person allowed
+      try { const p = await garminGet(await accessFor(S, user.id, link), API + '/user/permissions'); link.perms = Array.isArray(p) ? p.slice(0, 20) : Array.isArray(p && p.permissions) ? p.permissions.slice(0, 20) : []; link.permsRaw = Array.isArray(p) ? '' : JSON.stringify(p).slice(0, 200); await S.setJSON('link/' + user.id, link); }
+      catch (e) { link.permsRaw = 'error: ' + e.message; }
+    }
     const last = await S.get('meta/lastPush', { type: 'json' }).catch(() => null);
     return json({ on: true, connected: true, since: link.since, feedback: !!link.feedback, perms: link.perms || [], runs,
       diag: { lastPush: link.lastPush || 0, pushed: link.pushed || 0, pushedRuns: link.pushedRuns || 0, stored: ((await S.get('runs/' + user.id, { type: 'json' })) || []).length,
-        backfill: link.bf || 0, backfillErr: link.bfErr || 0, backfillMsg: link.bfMsg || '', anyPush: last ? last.t : 0, anyPushKeys: last ? last.keys : [] } });
+        backfill: link.bf || 0, backfillErr: link.bfErr || 0, backfillMsg: link.bfMsg || '', anyPush: last ? last.t : 0, permsRaw: link.permsRaw || '', anyPushKeys: last ? last.keys : [] } });
   }
   if (req.method !== 'POST') return json({ error: 'POST only' }, 405);
   if (action === 'start') {
