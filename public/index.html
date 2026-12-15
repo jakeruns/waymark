@@ -41,7 +41,7 @@ h1,.num,.go{font-family:"Barlow Condensed",Barlow,sans-serif}
 header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 12px}
 h1{margin:0;font-size:clamp(26px,7.5vw,34px);line-height:1.05;white-space:nowrap}
 h1 span{color:var(--run)}
-.brand{display:grid;line-height:1;color:var(--ink)!important}.brand>span{color:inherit}.brand small{font:600 11px/1.2 Barlow,sans-serif;letter-spacing:.22em;text-transform:uppercase;color:var(--sub);margin-top:4px}
+.brand{display:grid;line-height:1;color:var(--ink)!important}.brand>span{color:inherit}.brand .beta{display:inline-block;vertical-align:middle;margin-left:8px;padding:3px 7px 2px;border-radius:6px;background:#f2b84b;color:#3a2600;font:700 11px/1 Barlow,sans-serif;letter-spacing:.14em;text-transform:uppercase;position:relative;top:-3px}.brand small{font:600 11px/1.2 Barlow,sans-serif;letter-spacing:.22em;text-transform:uppercase;color:var(--sub);margin-top:4px}
 section{margin-top:18px}
 label.h{display:flex;justify-content:space-between;font-weight:600;margin-bottom:8px}
 .sub{color:var(--sub);font-size:14px;margin:6px 0 0}
@@ -141,7 +141,7 @@ html,body{overscroll-behavior-y:none}
 <div class="app">
   <div class="mapwrap"><div id="map"></div><div class="maphint" id="maphint">Tap the map to set your start</div></div>
   <main class="panel">
-    <header><h1 style="display:flex;align-items:center;gap:10px"><svg viewBox="0 0 40 40" width="34" height="34" aria-hidden="true" style="flex:none"><rect x="1" y="1" width="38" height="38" rx="10" fill="#163d7a"/><path d="M9 27 L17 15 L23 22 L31 11" fill="none" stroke="#fff" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M25 11 H31 V17" fill="none" stroke="#2f80ed" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="brand"><span>Waymark <span style="color:var(--run)">Run Club</span></span><small>Est. 2026</small></span></h1></header>
+    <header><h1 style="display:flex;align-items:center;gap:10px"><svg viewBox="0 0 40 40" width="34" height="34" aria-hidden="true" style="flex:none"><rect x="1" y="1" width="38" height="38" rx="10" fill="#163d7a"/><path d="M9 27 L17 15 L23 22 L31 11" fill="none" stroke="#fff" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M25 11 H31 V17" fill="none" stroke="#2f80ed" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="brand"><span>Waymark <span style="color:var(--run)">Run Club</span><span class="beta" title="Still in development">Beta</span></span><small>Est. 2026</small></span></h1></header>
     <a class="plancard" id="planCard" href="/plan.html" hidden>
       <span class="pc-eye" id="pcEye">Free · built by Claude</span>
       <b id="pcTitle">Training for a race?</b>

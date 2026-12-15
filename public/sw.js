@@ -2,7 +2,7 @@
 // - The page itself: network first, so new versions show straight away; saved copy if offline.
 // - Fonts: saved after first use, so the app opens fast.
 // - Routing, search, Claude (/api/...) and map tiles: always live, never stored.
-const VERSION = 'waymark-v22';
+const VERSION = 'waymark-v23';
 const SHELL = ['/', '/index.html', '/app.js', '/planner.js', '/plan.html', '/plan.js', '/plan-core.js', '/fitness.js', '/account.js', '/privacy.html', '/terms.html', '/data/green.json', '/data/green-manchester.json', '/data/winter.json', '/data/winter-manchester.json', '/cities.js', '/routes.js', '/track.js', '/winter.js', '/vendor/leaflet/leaflet.js', '/vendor/leaflet/leaflet.css', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/apple-touch-icon.png'];
 const STATIC_HOSTS = ['fonts.googleapis.com', 'fonts.gstatic.com'];
 
