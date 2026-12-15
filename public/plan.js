@@ -178,6 +178,7 @@ function renderWeek(n) {
       <span class="body"><span class="t"><span class="tag t-${d.type}">${TAG[d.type]}</span>${esc(d.title)}${d.changed ? ' <span class="changed">updated</span>' : ''}</span>${d.type === 'rest' ? '' : `<span class="x">${esc(d.detail)}</span>`}</span>
       <span class="st" style="${isToday && !dn ? 'color:var(--run)' : ''}">${st}</span></a>`;
   }).join('');
+  $('#gmPromo').hidden = !store.get('garminCfg', false) || store.get('garminOn', false) || store.get('gmPromoOff', 0) > Date.now();
   const by = plan.weeks.filter(w => w.by === 'claude').length;
   $('#byTxt').innerHTML = (by ? `Plan written by Claude${by < plan.weeks.length ? ` (${by} of ${plan.weeks.length} weeks)` : ''}, checked by Waymark for safe weekly distances.` : 'Waymark standard plan.') + ` Built ${niceDate(P.isoDay(Date.UTC(new Date(plan.built).getFullYear(), new Date(plan.built).getMonth(), new Date(plan.built).getDate())))}.`;
 }
@@ -647,7 +648,7 @@ async function garminPull(say) {
   if (!data) return;
   if (!data.connected && gm.connected === false && (runs.some(fromGarmin) || Object.values(done).some(fromGarmin))) purgeGarmin(); // disconnected in Garmin Connect
   gm = { on: !!data.on, connected: !!data.connected, feedback: !!data.feedback, since: data.since, diag: data.diag, perms: data.perms };
-  store.set('garminOn', gm.connected);
+  const was = store.get('garminOn', false); store.set('garminOn', gm.connected); if (was !== gm.connected) route();
   renderGarmin();
   let asked = false;
   if (data.connected && !store.get('garminBackfill', false)) { // runs from before connecting: ask once on each device
@@ -689,6 +690,8 @@ $('#gmConnect').onclick = async () => {
     location.href = data.url;
   } catch (err) { setStatus('#gmStatus', err.message, true); $('#gmConnect').disabled = false; }
 };
+$('#gmPromoGo').onclick = () => { window.waymarkHit && waymarkHit('garmin_promo'); if (A && A.current()) $('#gmConnect').click(); else { location.hash = '#account'; setStatus('#acctStatus', 'Sign in first, then tap Connect Garmin.'); } };
+$('#gmPromoNo').onclick = () => { store.set('gmPromoOff', Date.now() + 30 * 86400000); $('#gmPromo').hidden = true; };
 $('#gmOut').onclick = async e => {
   const b = e.currentTarget;
   if (!b.dataset.armed) { b.dataset.armed = '1'; b.textContent = 'Tap again to disconnect'; setTimeout(() => { delete b.dataset.armed; b.textContent = 'Disconnect Garmin'; }, 5000); return; }
@@ -718,8 +721,9 @@ async function startGarmin() {
     const say = { ok: 'Garmin connected. New runs will tick off your plan after your watch syncs.', denied: 'Garmin wasn’t connected: permission was not given.', expired: 'That took a while, so please try Connect Garmin again.', off: 'Garmin isn’t set up on Waymark yet.' }[q] || 'Something went wrong connecting Garmin. Please try again.';
     location.hash = '#account'; setTimeout(() => setStatus('#gmStatus', say, q !== 'ok'), 50);
   }
-  gmConfigOn = !!(await A.config()).garmin;
+  gmConfigOn = !!(await A.config()).garmin; store.set('garminCfg', gmConfigOn);
   renderGarmin();
+  if (!A.current() || !gmConfigOn) route(); // shows or hides the Connect Garmin card
   if (gmConfigOn && A.current()) await garminPull(false);
 }
 async function startAccounts() {
