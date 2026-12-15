@@ -362,7 +362,12 @@ $('#oneRun').onchange = async e => {
 };
 
 // ---------- screens ----------
-function show(id) { ['#vSetup', '#vWeek', '#vSession', '#vAccount', '#vCoach', '#vFitness'].forEach(v => { $(v).hidden = v !== id; }); window.scrollTo(0, 0); }
+function setTab(id) {
+  const tab = { '#vCoach': 'coach', '#vFitness': 'fitness', '#vAccount': 'account' }[id] || 'plan';
+  document.querySelectorAll('#tabs a').forEach(a => { if (a.dataset.tab === tab) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+  $('#tabs [data-tab=coach]').hidden = !plan;
+}
+function show(id) { setTab(id); ['#vSetup', '#vWeek', '#vSession', '#vAccount', '#vCoach', '#vFitness'].forEach(v => { $(v).hidden = v !== id; }); window.scrollTo(0, 0); }
 function route() {
   const h = location.hash;
   if (h === '#account') { show('#vAccount'); renderAccount(); return; }
@@ -479,7 +484,7 @@ function renderFitness() {
       'These assume you train for the distance, and the longer the race, the more it depends on your long runs. A recent race or hard parkrun gives the sharpest read.' + (pr.stale ? ' Your latest run is a while ago, so upload newer runs for a fresher read.' : '');
     const p = pr.races[mine];
     $('#useGoal').hidden = !p || setup.goal === p.time;
-    if (p) $('#useGoal').textContent = `Use ${p.time} as my ${p.name.toLowerCase()} goal`;
+    if (p) $('#useGoal').textContent = `Use ${p.time} as my ${/K$/.test(p.name) ? p.name : p.name.toLowerCase()} goal`;
   }
   // heart rate
   const est = P.maxHr(runs, now), max = +hrSet.max || est, rest = +hrSet.rest || 0;
@@ -547,7 +552,7 @@ function renderAccount() {
 async function renderAcctLinks() {
   const c = await A.config(), s = A.current();
   $('#buildHint').hidden = !(c.accounts && !s);
-  document.querySelectorAll('.acctLink').forEach(a => { a.hidden = !c.accounts; a.textContent = s ? 'Account' : 'Sign in'; });
+  document.querySelectorAll('[data-acct]').forEach(a => { a.hidden = !c.accounts; a.querySelector('span').textContent = s ? 'Account' : 'Sign in'; });
 }
 let pendingEmail = '';
 if (A) {

@@ -27,7 +27,7 @@
     if (p.length === 2) return p[0] * 60 + p[1];
     return null;
   }
-  const fmtPace = sec => `${Math.floor(sec / 60)}:${String(Math.round(sec % 60)).padStart(2, '0')}/km`;
+  const fmtPace = sec => { sec = Math.round(sec); return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}/km`; };
   function fmtTime(sec) { const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = Math.round(sec % 60); return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s).padStart(2, '0'); }
 
   // Training paces in seconds per km. With a goal time they come from it (Riegel's formula);
