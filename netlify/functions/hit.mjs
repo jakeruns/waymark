@@ -3,7 +3,7 @@
 // stored). Only the owner can read the totals, on /stats.html.
 import { json } from '../lib/common.mjs';
 
-export const EVENTS = ['visit', 'plan_visit', 'search', 'route_found', 'fav', 'share', 'plan_built', 'coach', 'signin', 'welcome_near', 'welcome_plan', 'mine', 'plan_card', 'near_hill', 'near_track', 'dark_search', 'garmin_connect', 'garmin_workout', 'garmin_course', 'garmin_promo'];
+export const EVENTS = ['visit', 'plan_visit', 'search', 'route_found', 'fav', 'share', 'plan_built', 'coach', 'signin', 'welcome_near', 'welcome_plan', 'mine', 'plan_card', 'near_hill', 'near_track', 'dark_search', 'garmin_connect', 'garmin_workout', 'garmin_course', 'garmin_promo', 'race_practice'];
 
 export default async (req) => {
   if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405);

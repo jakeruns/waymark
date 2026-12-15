@@ -26,7 +26,7 @@ const CANDIDATES = 6;
 
 const state = {
   type: store.get('type', 'easy'), shape: store.get('shape', 'loop'), dist: store.get('dist', 10),
-  start: store.get('start', null), busy: false, greenPref: store.get('green', 'high'), parkEnd: store.get('parkEnd', 'home'), scenic: store.get('scenic', 'on'), friend: store.get('friend', null), meetEnd: store.get('meetEnd', 'me'), meetMode: store.get('meetMode', 'suggest'), meetFinish: store.get('meetFinish', null), meetAt: null, avoid: store.get('avoid', []), vias: [], chat: [], workout: store.get('workout', null), tweak: { climb: 0, green: 0, simple: 0 }, bias: null, history: [], finish: null, picking: 'start', results: [], favs: [], view: 'find', sel: 0
+  start: store.get('start', null), busy: false, greenPref: store.get('green', 'high'), parkEnd: store.get('parkEnd', 'home'), scenic: store.get('scenic', 'on'), friend: store.get('friend', null), meetEnd: store.get('meetEnd', 'me'), meetMode: store.get('meetMode', 'suggest'), meetFinish: store.get('meetFinish', null), meetAt: null, avoid: store.get('avoid', []), vias: [], chat: [], workout: store.get('workout', null), course: store.get('course', ''), tweak: { climb: 0, green: 0, simple: 0 }, bias: null, history: [], finish: null, picking: 'start', results: [], favs: [], view: 'find', sel: 0
 };
 const list = () => state.view === 'favs' ? state.favs.concat(mine()) : state.results;
 // "Your routes": runs this person repeats, spotted on this device from their Garmin/Strava export (public/routes.js)
@@ -866,11 +866,14 @@ function score(r, target) {
   } else r.penalty -= GREEN_W[state.greenPref] * r.green;
   r.zig = zigzags(r.coords);
   r.penalty += 3 * (r.nat ? 4 * r.nat.sharpPerKm : turnsKm); // fewer turns reads as a more natural route (geometric turns when known: router steps count every path junction)
+  const race = raceOn() ? state.course : '';
+  if (race) r.penalty += WaymarkRaces.mismatch(race, { climb, green: r.green, rough: r.rough, sharp: r.nat ? r.nat.sharpPerKm : turnsKm / 2 });
   if (wkOn()) { r.wk = effortStats(r, state.workout); r.penalty += 8 * r.wk.climbKm + 6 * r.wk.turnsKm; }
   r.penalty += (12 + 10 * state.tweak.simple) * r.zig + state.tweak.simple * 3 * turnsKm;
 
   r.climb = climb; r.distErr = distErr;
   const why = [];
+  if (race) why.push(WaymarkRaces.why(race, { climb }));
   if (r.wk) why.push(`hard parts: ${Math.round(r.wk.climb)} m climb, ${r.wk.turnsKm.toFixed(1)} sharp turns per km`);
   if (r.meet) { const d = Math.abs(r.meet.you - r.meet.friend); why.push(d < 400 ? 'about the same distance for you both to get there' : `${fmtKm(d)} km further for ${r.meet.you > r.meet.friend ? 'you' : 'your friend'} to get there`); }
   const sim = similarTo(r); if (sim) why.push(`like your “${sim.name}” (${pct(sim.share)} shared)`);
@@ -879,6 +882,7 @@ function score(r, target) {
   else if (r.green >= 0.2) why.push(`${pct(r.green)} in parks or by water`);
   if (r.off >= 0.25 && r.green < 0.2) why.push(`${pct(r.off)} on footpaths`);
   if (state.type === 'hills') why.push(`${Math.round(r.ascent)} m of climbing`);
+  else if (race) {} // the race note already says how hilly it is
   else if (climb < 3) why.push('very flat'); else if (climb > 8) why.push('hilly for ' + CITIES[city].name);
   if (r.main < 0.1) why.push('few main roads'); else if (r.main > 0.3) why.push(`${pct(r.main)} on main roads`);
   if (r.nat) { if (state.type === 'tempo' || r.nat.sharpPerKm > 2) why.push(`${r.nat.sharpPerKm.toFixed(1)} sharp turns per km`); } // path junctions aren't turns
@@ -974,7 +978,18 @@ function renderSeg(el, opts, cur, onPick) {
   el.innerHTML = Object.entries(opts).map(([k, v]) => `<button type="button" data-k="${k}" aria-pressed="${k === cur}">${esc(typeof v === 'string' ? v : v.name)}</button>`).join('');
   el.querySelectorAll('button').forEach(b => b.onclick = () => onPick(b.dataset.k));
 }
-function renderTypes() { renderSeg($('#types'), TYPES, state.type, k => { state.type = k; store.set('type', k); renderTypes(); if (k === 'hills') renderNearby(); }); $('#typeDesc').textContent = TYPES[state.type].desc; }
+function renderTypes() { renderSeg($('#types'), TYPES, state.type, k => { state.type = k; store.set('type', k); renderTypes(); renderCourse(); if (k === 'hills') renderNearby(); }); $('#typeDesc').textContent = TYPES[state.type].desc; }
+// Race practice: steer routes towards the terrain of the runner's race (not for hill or recovery runs).
+const raceOn = () => !!(state.course && window.WaymarkRaces && WaymarkRaces.RACES[state.course] && !['hills', 'recovery'].includes(state.type));
+function renderCourse() {
+  const R = window.WaymarkRaces; if (!R) return;
+  const sel = $('#course'), groups = { London: [], Manchester: [], '': [] };
+  for (const [k, r] of Object.entries(R.RACES)) groups[r.city].push(`<option value="${k}"${k === state.course ? ' selected' : ''}>${esc(r.name)}</option>`);
+  sel.innerHTML = `<option value="">No race</option><optgroup label="London">${groups.London.join('')}</optgroup><optgroup label="Manchester">${groups.Manchester.join('')}</optgroup><optgroup label="Any race">${groups[''].join('')}</optgroup>`;
+  const r = R.RACES[state.course];
+  $('#courseTxt').textContent = r ? `Looking for ${R.words(r.climb)} routes${r.surface === 'road' ? ' on roads and paved paths' : r.surface === 'park' ? ' through parks' : ''}${r.turns === 'few' ? ' with few sharp turns' : ''}, like the ${r.name.replace(/^An? |^The /, '')} (${r.note}).${['hills', 'recovery'].includes(state.type) ? ' Not used for ' + TYPES[state.type].name.toLowerCase() + ' runs.' : ''}` : "Routes near you with hills and surfaces like your race's course.";
+}
+$('#course').onchange = e => { state.course = e.target.value; store.set('course', state.course); renderCourse(); window.waymarkHit && state.course && waymarkHit('race_practice'); };
 function renderGreens() { renderSeg($('#greens'), GREEN_LBL, state.greenPref, k => { state.greenPref = k; store.set('green', k); renderGreens(); }); }
 function renderShapes() {
   renderSeg($('#shapes'), SHAPES, state.shape, k => { state.shape = k; store.set('shape', k); renderShapes(); });
@@ -1681,12 +1696,13 @@ try {
       state.dist = numIn(s.km, MIN_KM, MAX_KM) || state.dist;
       if (w) state.dist = Math.min(MAX_KM, Math.max(MIN_KM, wkTotal(state.workout)));
       store.set('dist', state.dist);
+      if (s.rc && window.WaymarkRaces && WaymarkRaces.RACES[s.rc]) { state.course = s.rc; store.set('course', s.rc); }
       if (!['loop', 'outback', 'parks'].includes(state.shape)) { state.shape = 'loop'; store.set('shape', 'loop'); }
     }
     history.replaceState(null, '', location.pathname);
   }
 } catch (e) { history.replaceState(null, '', location.pathname); }
-setDist(state.dist); renderWorkout(); renderTypes(); renderGreens(); renderShapes(); renderViews(); renderResults(); renderDark(); renderNearby();
+setDist(state.dist); renderWorkout(); renderTypes(); renderGreens(); renderCourse(); renderShapes(); renderViews(); renderResults(); renderDark(); renderNearby();
 if (state.start) $('#startTxt').textContent = `Start: saved point (${state.start[0].toFixed(4)}, ${state.start[1].toFixed(4)})`;
 initMap();
 if (state.results.length) drawRoutes();

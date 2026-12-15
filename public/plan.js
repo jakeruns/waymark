@@ -48,6 +48,11 @@ function seg(el, opts, cur, pick, multi) {
   el.querySelectorAll('button').forEach(b => b.onclick = () => pick(b.dataset.k));
 }
 function renderSetup() {
+  if (window.WaymarkRaces) {
+    const R = P.RACES[setup.race], list = WaymarkRaces.forDistance(R ? R.km : 0);
+    if (setup.course && !list.some(([k]) => k === setup.course)) setup.course = '';
+    $('#course').innerHTML = '<option value="">Not listed, or no race</option>' + list.map(([k, r]) => `<option value="${k}"${k === setup.course ? ' selected' : ''}>${esc(r.name)}</option>`).join('');
+  }
   seg($('#races'), Object.fromEntries(Object.entries(P.RACES).map(([k, r]) => [k, r.name.replace(' marathon', '')])), setup.race, k => { setup.race = k; saveSetup(); renderSetup(); });
   seg($('#days'), Object.fromEntries(P.DAYS.map((d, i) => [i, d.slice(0, 2)])), setup.runDays, k => {
     const d = +k, has = setup.runDays.includes(d);
@@ -88,13 +93,17 @@ $('#fitFiles').onchange = async e => {
   } catch (err) { setStatus('#fitStatus', 'Could not read that file: ' + err.message, true); }
 };
 
+$('#course').onchange = e => { // routes for long and race-pace runs then match the course's hills and surface
+  setup.course = e.target.value; saveSetup();
+  if (plan) { plan.profile = { ...plan.profile, course: setup.course }; store.set('plan', plan); if (A && A.current()) A.push().catch(() => {}); }
+};
 function readSetup() {
   const n = v => v === '' || v == null ? NaN : Number(v);
   if (!(n(setup.weeklyKm) >= 0)) throw new Error('Add roughly how many km a week you run now, or fill it in from an export.');
   if (!(n(setup.longest) > 0)) throw new Error('Add your longest run in the last couple of months.');
   if (setup.easy && !P.parsePace(setup.easy)) throw new Error('Easy pace should look like 5:45 (minutes:seconds per km).');
   if (setup.goal && !P.parseTime(setup.goal)) throw new Error('Goal time should look like 1:45:00 or 48:30.');
-  return { race: setup.race, raceDate: setup.raceDate, goal: setup.goal.trim(), runDays: setup.runDays, longDay: setup.longDay, weeklyKm: n(setup.weeklyKm), longest: n(setup.longest), easy: setup.easy.trim(), note: setup.note.trim().slice(0, 300) };
+  return { race: setup.race, raceDate: setup.raceDate, goal: setup.goal.trim(), runDays: setup.runDays, longDay: setup.longDay, weeklyKm: n(setup.weeklyKm), longest: n(setup.longest), easy: setup.easy.trim(), note: setup.note.trim().slice(0, 300), course: setup.course || '' };
 }
 
 async function askClaude(profile, from, to) {
@@ -433,7 +442,7 @@ $('#toGarmin').onclick = async () => {
   } catch (e) { setStatus('#gmSendStatus', e.message, true); }
   b.disabled = false;
 };
-$('#findRoute').onclick = () => { if (curSession) location.href = P.sessionLink(curSession.d); };
+$('#findRoute').onclick = () => { if (curSession) location.href = P.sessionLink(curSession.d, plan.profile && plan.profile.course); };
 $('#markDone').onclick = () => {
   const { date, d } = curSession;
   if (done[date]) delete done[date]; else done[date] = { km: d.km, how: 'manual' };

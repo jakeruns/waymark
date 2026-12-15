@@ -220,8 +220,9 @@
 
   // ---------- links into the route finder ----------
   const ROUTE_TYPE = { easy: 'easy', recovery: 'recovery', long: 'long', tempo: 'tempo', intervals: 'tempo', hills: 'hills', race: 'tempo' };
-  function sessionLink(s) {
+  function sessionLink(s, course) {
     const o = { t: ROUTE_TYPE[s.type] || 'easy', km: r1(clamp(s.km, 5, 50)), title: s.title };
+    if (course && ['long', 'tempo', 'race', 'easy'].includes(s.type)) o.rc = String(course).slice(0, 40);
     if (s.workout) o.w = s.workout;
     return '/?session=' + encodeURIComponent(JSON.stringify(o));
   }

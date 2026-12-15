@@ -222,11 +222,16 @@ html,body{overscroll-behavior-y:none}
     </section>
 
     <details id="more">
-      <summary>More options <span class="sub" style="margin:0;font-weight:400">green preference, workouts</span></summary>
+      <summary>More options <span class="sub" style="margin:0;font-weight:400">green preference, race practice, workouts</span></summary>
     <section style="margin-top:12px">
       <label class="h">Green preference</label>
       <div class="seg" id="greens"></div>
       <p class="sub">How strongly to favour parks, canals and river paths over streets.</p>
+    </section>
+    <section>
+      <label class="h" for="course">Practise for a race</label>
+      <select id="course" style="width:100%"></select>
+      <p class="sub" id="courseTxt">Routes near you with hills and surfaces like your race's course.</p>
     </section>
     <section>
       <label class="h">Workout</label>
@@ -322,6 +327,7 @@ html,body{overscroll-behavior-y:none}
 <script src="/fitness.js"></script>
 <script src="/routes.js"></script>
 <script src="/winter.js"></script>
+<script src="/races.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

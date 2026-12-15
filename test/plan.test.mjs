@@ -433,3 +433,16 @@ test('weather: rounds the position, keeps 5:00-22:00 per day, refuses places out
     assert.equal((await weather(new Request('https://w.test/api/weather?lat=48.85&lng=2.35'))).status, 400);
   } finally { globalThis.fetch = real; }
 });
+
+test('race practice: routes unlike the race cost more', async () => {
+  await import('../public/races.js');
+  const R = globalThis.WaymarkRaces;
+  const flat = { climb: 2, green: 0.1, rough: 0, sharp: 0.5 }, hilly = { climb: 10, green: 0.1, rough: 0, sharp: 0.5 };
+  assert.ok(R.mismatch('london-marathon', flat) < R.mismatch('london-marathon', hilly));
+  assert.ok(R.mismatch('hilly-trail', hilly) < R.mismatch('hilly-trail', flat));
+  assert.ok(R.mismatch('royal-parks-half', { ...flat, green: 0.8 }) < R.mismatch('royal-parks-half', flat));
+  assert.equal(R.mismatch('nope', flat), 0);
+  assert.match(R.why('london-marathon', flat), /^like the London Marathon: 20 m climb per 10 km$/);
+  assert.match(R.why('london-marathon', hilly), /race is about 25/);
+  assert.deepEqual(R.forDistance(42.2).map(([k]) => k).slice(0, 2), ['london-marathon', 'manchester-marathon']);
+});
