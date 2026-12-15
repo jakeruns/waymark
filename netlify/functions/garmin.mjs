@@ -3,6 +3,7 @@
 //   GET  /api/garmin/callback    Garmin sends the person back here with a code
 //   GET  /api/garmin/status      signed in: connected?, and runs received since
 //   POST /api/garmin/settings    signed in: { feedback: true|false }
+//   POST /api/garmin/backfill    signed in: Garmin resends the last 30 days of activities
 //   POST /api/garmin/disconnect  signed in: revokes consent at Garmin and deletes everything we hold
 //   POST /api/garmin/push        Garmin's webhook: activities (push or ping), deregistrations, permission changes
 // Needs GARMIN_CLIENT_ID and GARMIN_CLIENT_SECRET in Netlify. Garmin data is kept only for this person, never
@@ -79,6 +80,16 @@ async function addRuns(S, uid, list) {
   await S.setJSON(key, all);
   return all.length;
 }
+// Ask Garmin to resend the last 30 days of activities (they arrive at the push endpoint, like new ones),
+// so runs from before you connected tick off too. At most once every 6 hours per person.
+async function backfill(S, uid, link) {
+  if (link.bf && link.bf > Date.now() - 6 * 3600_000) return { ok: true, skipped: true };
+  const end = Math.floor(Date.now() / 1000), start = end - 30 * 86400;
+  const res = await fetch(`${API}/backfill/activities?summaryStartTimeInSeconds=${start}&summaryEndTimeInSeconds=${end}`, { headers: { Authorization: 'Bearer ' + await accessFor(S, uid, link) } });
+  if (!res.ok && res.status !== 409) { console.error('garmin backfill', res.status); return { ok: false, status: res.status }; }
+  link.bf = Date.now(); await S.setJSON('link/' + uid, link);
+  return { ok: true };
+}
 async function forget(S, uid, gid) {
   await Promise.all([S.delete('link/' + uid), S.delete('runs/' + uid), gid ? S.delete('user/' + gid) : null]);
 }
@@ -144,6 +155,7 @@ export default async (req) => {
       if (old && old !== p.uid) await forget(S, old, null); // the Garmin account moved to another Waymark account
       await S.setJSON('link/' + p.uid, { gid: String(userId), tok: seal(tok), perms: Array.isArray(perms) ? perms : [], feedback: false, since: Date.now() });
       await S.set('user/' + userId, p.uid);
+      await backfill(S, p.uid, await S.get('link/' + p.uid, { type: 'json' })).catch(e => console.error('garmin backfill', e.message));
       return back('ok');
     } catch (e) { console.error('garmin callback', e.message); return back('error'); }
   }
@@ -174,6 +186,10 @@ export default async (req) => {
     const body = await readJSON(req, 1000).catch(() => ({}));
     link.feedback = !!body.feedback; await S.setJSON('link/' + user.id, link);
     return json({ ok: true, feedback: link.feedback });
+  }
+  if (action === 'backfill') {
+    if (!link) return json({ error: 'Garmin is not connected.' }, 400);
+    return json(await backfill(S, user.id, link).catch(e => ({ ok: false, error: e.message })));
   }
   if (action === 'disconnect') {
     if (!link) return json({ ok: true });

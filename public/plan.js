@@ -172,7 +172,7 @@ function renderWeek(n) {
   $('#wkNote').hidden = !wk.note; $('#wkNote').textContent = wk.note;
   $('#dayList').innerHTML = wk.days.map(d => {
     const date = dayDate(wk, d.day), dn = done[date], isToday = date === today;
-    const st = dn ? 'Done ✓' : isToday ? 'Today' : '';
+    const st = dn && dn.extra ? `Ran ${dn.km.toFixed(1)} km ✓` : dn ? 'Done ✓' : isToday ? 'Today' : '';
     return `<a class="day${isToday ? ' today' : ''}${d.type === 'rest' ? ' rest' : ''}" href="#s${date}">
       <span class="d"><small>${P.DAYS[d.day]}</small><b>${new Date(P.parseDay(date)).getUTCDate()}</b></span>
       <span class="body"><span class="t"><span class="tag t-${d.type}">${TAG[d.type]}</span>${esc(d.title)}${d.changed ? ' <span class="changed">updated</span>' : ''}</span>${d.type === 'rest' ? '' : `<span class="x">${esc(d.detail)}</span>`}</span>
@@ -183,16 +183,25 @@ function renderWeek(n) {
 }
 
 // Tick off planned runs that match uploaded runs (same day, or a day either side).
+const doneFrom = r => ({ km: +r.km.toFixed(2), sec: Math.round(r.sec), t: r.t, how: 'upload', ...(r.src === 'garmin' ? { src: 'garmin', ...(r.dev ? { dev: r.dev } : {}) } : {}), ...(r.laps ? { laps: r.laps } : {}) });
 function autoTick(acts) {
   let n = 0; const today = todayIso();
   for (const wk of plan.weeks) for (const d of wk.days) {
     const date = dayDate(wk, d.day);
     if (!d.km || date > today || (done[date] && done[date].how === 'upload')) continue;
-    const r = P.matchRun(acts, date, d.km);
+    const r = P.matchRun(date === today ? acts.filter(a => P.isoDay(a.t - new Date(a.t).getTimezoneOffset() * 60000) === today) : acts, date, d.km); // today's session only counts today's run
     if (r && Math.abs(P.parseDay(date) - Date.UTC(new Date(r.t).getUTCFullYear(), new Date(r.t).getUTCMonth(), new Date(r.t).getUTCDate())) < P.DAY_MS * 1.5) {
       if (Object.values(done).some(x => x.t === r.t && x !== done[date])) continue; // one run, one session
-      done[date] = { km: +r.km.toFixed(2), sec: Math.round(r.sec), t: r.t, how: 'upload', ...(r.src === 'garmin' ? { src: 'garmin', ...(r.dev ? { dev: r.dev } : {}) } : {}), ...(r.laps ? { laps: r.laps } : {}) }; n++;
+      done[date] = doneFrom(r); n++;
     }
+  }
+  // Runs on rest days (or a day with nothing planned) show as extra runs, and count towards the week.
+  const used = new Set(Object.values(done).map(x => x.t)), first = plan.fw.start;
+  for (const r of acts) {
+    if (!r || used.has(r.t)) continue;
+    const date = P.isoDay(r.t - new Date(r.t).getTimezoneOffset() * 60000), at = sessionAt(date);
+    if (date < first || date > today || !at || (at.d && at.d.km) || done[date]) continue;
+    done[date] = { ...doneFrom(r), extra: true }; used.add(r.t); n++;
   }
   store.set('planDone', done);
   return n;
@@ -620,7 +629,13 @@ async function garminPull(say) {
   if (!data.connected && gm.connected === false && (runs.some(fromGarmin) || Object.values(done).some(fromGarmin))) purgeGarmin(); // disconnected in Garmin Connect
   gm = { on: !!data.on, connected: !!data.connected, feedback: !!data.feedback, since: data.since };
   renderGarmin();
-  if (!data.connected || !data.runs || !data.runs.length) { if (say) setStatus('#gmStatus', 'Up to date. New runs arrive a few minutes after your watch syncs with Garmin Connect.'); return; }
+  let asked = false;
+  if (data.connected && !store.get('garminBackfill', false)) { // runs from before connecting: ask once on each device
+    store.set('garminBackfill', true); asked = true;
+    fetch('/api/garmin/backfill', { method: 'POST', headers: h }).catch(() => {});
+    if (say) setStatus('#gmStatus', 'Asked Garmin for your last 30 days of runs. They arrive over the next few minutes.');
+  }
+  if (!data.connected || !data.runs || !data.runs.length) { if (say && !asked) setStatus('#gmStatus', 'Up to date. New runs arrive a few minutes after your watch syncs with Garmin Connect.'); return; }
   runs = [...data.runs, ...runs]; saveRuns();
   store.set('garminSince', Math.max(since, ...data.runs.map(r => r.t)));
   const n = plan ? autoTick(data.runs) : 0;

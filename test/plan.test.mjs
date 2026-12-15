@@ -367,6 +367,8 @@ test('garmin: connect with PKCE, runs arrive by push and ping, disconnect revoke
     assert.equal(st.runs[0].dev, 'Forerunner 965', 'device model kept for Garmin attribution');
     assert.equal((await (await call('status?since=1765850000000', { headers: me })).json()).runs.length, 1);
     assert.equal((await (await call('settings', { method: 'POST', headers: me, body: '{"feedback":true}' })).json()).feedback, true);
+    assert.ok(log.some(x => x.url.includes('/backfill/activities?')), 'connecting asks Garmin for the last 30 days');
+    assert.equal((await (await call('backfill', { method: 'POST', headers: me })).json()).skipped, true, 'not again within 6 hours');
     // disconnect: tells Garmin, deletes everything
     assert.equal((await call('disconnect', { method: 'POST', headers: me })).status, 200);
     assert.ok(log.some(x => x.url.endsWith('/user/registration')));

@@ -96,6 +96,7 @@ export function installMockFetch(log = []) {
       if (url.endsWith('/user/id')) return ok({ userId: 'g-123' });
       if (url.endsWith('/user/permissions')) return ok(['ACTIVITY_EXPORT']);
       if (url.endsWith('/user/registration')) return new Response(null, { status: 204 });
+      if (url.includes('/backfill/activities?')) return new Response(null, { status: 202 });
       if (url.includes('/activities?')) return ok([{ summaryId: 'p1', activityType: 'RUNNING', startTimeInSeconds: 1765900800, durationInSeconds: 1800, distanceInMeters: 6000, averageHeartRateInBeatsPerMinute: 150, deviceName: 'Forerunner 965' }]);
     }
     if (url === 'https://test.supabase.co/auth/v1/user') { // a fake Supabase sign-in check
