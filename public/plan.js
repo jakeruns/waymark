@@ -685,7 +685,7 @@ $('#gmSync').onclick = async () => {
   if (bf && !bf.skipped) d.backfillNow = bf.ok ? 'accepted' : `refused (${bf.status || ''} ${bf.message || bf.error || ''})`;
   const ago = t => !t ? 'never' : t > Date.now() - 90e3 ? 'just now' : Math.round((Date.now() - t) / 60e3) + ' min ago';
   $('#gmDiag').hidden = false;
-  $('#gmDiag').textContent = `Garmin last sent your data: ${ago(d.lastPush)} (${d.pushedRuns} runs of ${d.pushed} activities). Saved runs: ${d.stored}. History request: ${d.backfillNow || (d.backfill ? ago(d.backfill) + (d.backfillErr ? ', refused (' + d.backfillErr + ' ' + d.backfillMsg + ')' : ', accepted') : 'not yet')}. Any Garmin data received: ${ago(d.anyPush)}. Permissions: ${(gm.perms || []).join(', ') || 'none' + (d.permsRaw ? ' (' + d.permsRaw + ')' : '')}.`;
+  $('#gmDiag').textContent = `Garmin last sent your data: ${ago(d.lastPush)} (${d.pushedRuns} runs of ${d.pushed} activities). Saved runs: ${d.stored}. History request: ${d.backfillNow || (d.backfill ? ago(d.backfill) + (d.backfillErr ? ', refused (' + d.backfillErr + ' ' + d.backfillMsg + ')' : ', accepted') : 'not yet')}. Any Garmin data received: ${ago(d.anyPush)}${(d.anyPushKeys || []).length ? ' (' + d.anyPushKeys.join(', ') + ')' : ''}. Permissions: ${(gm.perms || []).join(', ') || 'none' + (d.permsRaw ? ' (' + d.permsRaw + ')' : '')}.`;
 };
 $('#gmFb').onchange = async e => {
   try { await fetch('/api/garmin/settings', { method: 'POST', headers: await authed(), body: JSON.stringify({ feedback: e.target.checked }) }); gm.feedback = e.target.checked; setStatus('#gmStatus', e.target.checked ? 'Claude can now use your Garmin runs for feedback and coaching.' : 'Runs from Garmin won’t be sent to Claude.'); renderFeedback && curSession && renderFeedback(); }
