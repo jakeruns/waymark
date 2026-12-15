@@ -1,0 +1,165 @@
+// Connect Garmin (Garmin Connect Developer Program, OAuth 2.0 with PKCE).
+//   POST /api/garmin/start       signed in: returns the Garmin consent URL
+//   GET  /api/garmin/callback    Garmin sends the person back here with a code
+//   GET  /api/garmin/status      signed in: connected?, and runs received since
+//   POST /api/garmin/settings    signed in: { feedback: true|false }
+//   POST /api/garmin/disconnect  signed in: revokes consent at Garmin and deletes everything we hold
+//   POST /api/garmin/push        Garmin's webhook: activities (push or ping), deregistrations, permission changes
+// Needs GARMIN_CLIENT_ID and GARMIN_CLIENT_SECRET in Netlify. Garmin data is kept only for this person, never
+// used to train any AI model, and is deleted when they disconnect (in Waymark or in Garmin Connect).
+import crypto from 'node:crypto';
+import { json, getUser, accountsOn, readJSON } from '../lib/common.mjs';
+
+const AUTH_URL = 'https://connect.garmin.com/oauth2Confirm';
+const TOKEN_URL = 'https://connectapi.garmin.com/di-oauth2-service/oauth/token';
+const API = 'https://apis.garmin.com/wellness-api/rest';
+const RUN = /RUN|TRAIL|TREADMILL|TRACK/i;
+const MAX_RUNS = 400;
+
+const on = () => !!(process.env.GARMIN_CLIENT_ID && process.env.GARMIN_CLIENT_SECRET && accountsOn());
+const store = async () => (globalThis.__testGetStore || (await import('@netlify/blobs')).getStore)('garmin');
+const b64url = buf => Buffer.from(buf).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const origin = req => { const u = new URL(req.url); return `${u.protocol}//${u.host}`; };
+
+async function tokenRequest(params) {
+  const res = await fetch(TOKEN_URL, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ client_id: process.env.GARMIN_CLIENT_ID, client_secret: process.env.GARMIN_CLIENT_SECRET, ...params }) });
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data || !data.access_token) throw new Error('Garmin token request failed (' + res.status + ')');
+  const now = Date.now();
+  return { access: data.access_token, refresh: data.refresh_token, exp: now + (Number(data.expires_in) || 86400) * 1000 - 600_000,
+    rexp: now + (Number(data.refresh_token_expires_in) || 7_776_000) * 1000 - 600_000 };
+}
+// A working access token for this link, refreshing (and saving) it when it is about to run out.
+async function accessFor(S, uid, link) {
+  if (link.exp > Date.now()) return link.access;
+  if (!link.refresh || link.rexp < Date.now()) throw new Error('Garmin sign-in has expired. Connect Garmin again.');
+  Object.assign(link, await tokenRequest({ grant_type: 'refresh_token', refresh_token: link.refresh }));
+  await S.setJSON('link/' + uid, link);
+  return link.access;
+}
+const garminGet = async (token, url) => {
+  const res = await fetch(url, { headers: { Authorization: 'Bearer ' + token } });
+  if (!res.ok) throw new Error('Garmin ' + res.status);
+  return res.json();
+};
+// Activity summary -> the small run record the plan uses (same shape as uploaded files).
+export function toRun(a) {
+  if (!a || !RUN.test(String(a.activityType || '')) || !(a.distanceInMeters > 0) || !(a.durationInSeconds > 0) || !a.startTimeInSeconds) return null;
+  const km = a.distanceInMeters / 1000, sec = a.durationInSeconds;
+  if (sec / km < 150 || sec / km > 900) return null;
+  const r = { id: String(a.summaryId || a.activityId || a.startTimeInSeconds), t: a.startTimeInSeconds * 1000, km: +km.toFixed(2), sec: Math.round(sec), name: String(a.activityName || '').slice(0, 60), src: 'garmin' };
+  const hr = Math.round(a.averageHeartRateInBeatsPerMinute), mx = Math.round(a.maxHeartRateInBeatsPerMinute);
+  if (hr >= 60 && hr <= 230) r.hr = hr; if (mx >= 60 && mx <= 230 && mx >= (r.hr || 0)) r.mx = mx;
+  return r;
+}
+async function addRuns(S, uid, list) {
+  const key = 'runs/' + uid, have = (await S.get(key, { type: 'json' })) || [];
+  const byId = new Map(have.map(r => [r.id, r]));
+  for (const r of list) if (r) byId.set(r.id, r);
+  const all = [...byId.values()].sort((a, b) => b.t - a.t).slice(0, MAX_RUNS);
+  await S.setJSON(key, all);
+  return all.length;
+}
+async function forget(S, uid, gid) {
+  await Promise.all([S.delete('link/' + uid), S.delete('runs/' + uid), gid ? S.delete('user/' + gid) : null]);
+}
+
+export default async (req) => {
+  const action = new URL(req.url).pathname.split('/').pop();
+
+  // ---------- Garmin's webhook ----------
+  if (action === 'push') {
+    if (req.method !== 'POST') return json({ ok: true });
+    if (!on()) return json({ ok: true }); // nothing to store into yet
+    const body = await readJSON(req, 2_000_000).catch(() => null);
+    if (!body) return json({ ok: true });
+    const S = await store();
+    const uidOf = async gid => gid ? await S.get('user/' + gid, { type: 'text' }) : null;
+    try {
+      for (const d of body.deregistrations || []) { const uid = await uidOf(d.userId); if (uid) await forget(S, uid, d.userId); }
+      for (const p of body.userPermissionsChange || []) {
+        const uid = await uidOf(p.userId); if (!uid) continue;
+        const link = await S.get('link/' + uid, { type: 'json' }); if (!link) continue;
+        link.perms = Array.isArray(p.permissions) ? p.permissions.slice(0, 20) : link.perms; await S.setJSON('link/' + uid, link);
+      }
+      const byUser = new Map();
+      for (const a of body.activities || []) {
+        const uid = await uidOf(a.userId); if (!uid) continue;
+        if (!byUser.has(uid)) byUser.set(uid, []);
+        if (a.callbackURL) { // ping: fetch the summaries it points at
+          const link = await S.get('link/' + uid, { type: 'json' }); if (!link) continue;
+          const u = new URL(a.callbackURL);
+          if (u.hostname !== 'apis.garmin.com') continue;
+          const list = await garminGet(await accessFor(S, uid, link), u.toString()).catch(e => { console.error(e.message); return []; });
+          byUser.get(uid).push(...(Array.isArray(list) ? list : []).map(toRun));
+        } else byUser.get(uid).push(toRun(a));
+      }
+      for (const [uid, runs] of byUser) if (runs.some(Boolean)) await addRuns(S, uid, runs);
+    } catch (e) { console.error('garmin push', e.message); }
+    return json({ ok: true }); // always 200, or Garmin keeps retrying
+  }
+
+  // ---------- back from Garmin's consent page ----------
+  if (action === 'callback') {
+    const u = new URL(req.url), back = m => Response.redirect(`${origin(req)}/plan.html?garmin=${m}#account`, 302);
+    if (!on()) return back('off');
+    const state = u.searchParams.get('state') || '', code = u.searchParams.get('code');
+    if (!/^[\w-]{20,80}$/.test(state)) return back('error');
+    const S = await store(), p = await S.get('pkce/' + state, { type: 'json' });
+    await S.delete('pkce/' + state);
+    if (!p || p.ts < Date.now() - 15 * 60_000) return back('expired');
+    if (!code) return back('denied');
+    try {
+      const tok = await tokenRequest({ grant_type: 'authorization_code', code, code_verifier: p.verifier, redirect_uri: p.redirect });
+      const { userId } = await garminGet(tok.access, API + '/user/id');
+      if (!userId) throw new Error('no Garmin user id');
+      const perms = await garminGet(tok.access, API + '/user/permissions').catch(() => []);
+      const old = await S.get('user/' + userId, { type: 'text' });
+      if (old && old !== p.uid) await forget(S, old, null); // the Garmin account moved to another Waymark account
+      await S.setJSON('link/' + p.uid, { gid: String(userId), ...tok, perms: Array.isArray(perms) ? perms : [], feedback: false, since: Date.now() });
+      await S.set('user/' + userId, p.uid);
+      return back('ok');
+    } catch (e) { console.error('garmin callback', e.message); return back('error'); }
+  }
+
+  // ---------- the signed-in person's own calls ----------
+  if (!on()) return json({ on: false });
+  const user = await getUser(req);
+  if (!user) return json({ error: 'signin' }, 401);
+  const S = await store(), link = await S.get('link/' + user.id, { type: 'json' });
+
+  if (action === 'status') {
+    if (!link) return json({ on: true, connected: false });
+    const since = Number(new URL(req.url).searchParams.get('since')) || 0;
+    const runs = ((await S.get('runs/' + user.id, { type: 'json' })) || []).filter(r => r.t > since);
+    return json({ on: true, connected: true, since: link.since, feedback: !!link.feedback, perms: link.perms || [], runs });
+  }
+  if (req.method !== 'POST') return json({ error: 'POST only' }, 405);
+  if (action === 'start') {
+    const verifier = b64url(crypto.randomBytes(48)), state = b64url(crypto.randomBytes(24));
+    const challenge = b64url(crypto.createHash('sha256').update(verifier).digest());
+    const redirect = origin(req) + '/api/garmin/callback';
+    await S.setJSON('pkce/' + state, { uid: user.id, verifier, redirect, ts: Date.now() });
+    const url = AUTH_URL + '?' + new URLSearchParams({ response_type: 'code', client_id: process.env.GARMIN_CLIENT_ID, code_challenge: challenge, code_challenge_method: 'S256', redirect_uri: redirect, state });
+    return json({ url });
+  }
+  if (action === 'settings') {
+    if (!link) return json({ error: 'Garmin is not connected.' }, 400);
+    const body = await readJSON(req, 1000).catch(() => ({}));
+    link.feedback = !!body.feedback; await S.setJSON('link/' + user.id, link);
+    return json({ ok: true, feedback: link.feedback });
+  }
+  if (action === 'disconnect') {
+    if (!link) return json({ ok: true });
+    try { // revoke consent at Garmin too, as the programme requires
+      const res = await fetch(API + '/user/registration', { method: 'DELETE', headers: { Authorization: 'Bearer ' + await accessFor(S, user.id, link) } });
+      if (!res.ok && res.status !== 404) console.error('garmin deregister', res.status);
+    } catch (e) { console.error('garmin deregister', e.message); }
+    await forget(S, user.id, link.gid);
+    return json({ ok: true });
+  }
+  return json({ error: 'Unknown' }, 404);
+};
+
+export const config = { path: '/api/garmin/:action' };

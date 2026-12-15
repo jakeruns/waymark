@@ -79,13 +79,25 @@ export function installMockFetch(log = []) {
   const real = globalThis.fetch;
   globalThis.fetch = async (input, init = {}) => {
     const url = typeof input === 'string' ? input : input.url;
-    const reqBody = init.body ? JSON.parse(typeof init.body === 'string' ? init.body : new TextDecoder().decode(init.body)) : null;
+    const reqBody = !init.body ? null : init.body instanceof URLSearchParams ? Object.fromEntries(init.body) : JSON.parse(typeof init.body === 'string' ? init.body : new TextDecoder().decode(init.body));
     const headers = new Headers(init.headers || (typeof input === 'object' ? input.headers : undefined));
     log.push({ url, body: reqBody, headers });
     const ok = data => new Response(JSON.stringify(data), { status: 200, headers: { 'content-type': 'application/json' } });
     if (url.startsWith('https://api.heigit.org/openrouteservice/')) return ok(fakeRoute(reqBody));
     if (url.startsWith('https://api.heigit.org/pelias/')) return ok({ features: [{ geometry: { coordinates: [-0.0553, 51.5345] }, properties: { label: 'Broadway Market, London' } }] });
     if (url.startsWith('https://api.anthropic.com/')) return ok(fakeClaude(reqBody));
+    if (url === 'https://connectapi.garmin.com/di-oauth2-service/oauth/token') { // fake Garmin OAuth
+      if (reqBody.client_secret !== 'garmin-secret') return new Response('{}', { status: 401 });
+      if (reqBody.grant_type === 'authorization_code' && !(reqBody.code === 'good-code' && reqBody.code_verifier)) return new Response('{}', { status: 400 });
+      return ok({ access_token: 'garmin-access-' + reqBody.grant_type, token_type: 'bearer', expires_in: 86400, refresh_token: 'garmin-refresh', refresh_token_expires_in: 7775998 });
+    }
+    if (url.startsWith('https://apis.garmin.com/wellness-api/rest/')) {
+      if (!/^Bearer garmin-access-/.test(headers.get('authorization') || '')) return new Response('{}', { status: 401 });
+      if (url.endsWith('/user/id')) return ok({ userId: 'g-123' });
+      if (url.endsWith('/user/permissions')) return ok(['ACTIVITY_EXPORT']);
+      if (url.endsWith('/user/registration')) return new Response(null, { status: 204 });
+      if (url.includes('/activities?')) return ok([{ summaryId: 'p1', activityType: 'RUNNING', startTimeInSeconds: 1765900800, durationInSeconds: 1800, distanceInMeters: 6000, averageHeartRateInBeatsPerMinute: 150 }]);
+    }
     if (url === 'https://test.supabase.co/auth/v1/user') { // a fake Supabase sign-in check
       const a = headers.get('authorization'), key = headers.get('apikey') === 'sb_publishable_test';
       if (key && a === 'Bearer good-token-for-owner-0123456789') return ok({ id: 'user-owner', email: 'Owner@example.com' });

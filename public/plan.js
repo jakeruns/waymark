@@ -185,7 +185,7 @@ function autoTick(acts) {
     const r = P.matchRun(acts, date, d.km);
     if (r && Math.abs(P.parseDay(date) - Date.UTC(new Date(r.t).getUTCFullYear(), new Date(r.t).getUTCMonth(), new Date(r.t).getUTCDate())) < P.DAY_MS * 1.5) {
       if (Object.values(done).some(x => x.t === r.t && x !== done[date])) continue; // one run, one session
-      done[date] = { km: +r.km.toFixed(2), sec: Math.round(r.sec), t: r.t, how: 'upload', ...(r.laps ? { laps: r.laps } : {}) }; n++;
+      done[date] = { km: +r.km.toFixed(2), sec: Math.round(r.sec), t: r.t, how: 'upload', ...(r.src === 'garmin' ? { src: 'garmin' } : {}), ...(r.laps ? { laps: r.laps } : {}) }; n++;
     }
   }
   store.set('planDone', done);
@@ -292,7 +292,7 @@ function sessionAt(date) {
 }
 function renderFeedback() {
   const { date } = curSession, dn = done[date], fb = dn && dn.fb;
-  $('#fbAsk').hidden = !(fbOn && dn && dn.how === 'upload' && !fb);
+  $('#fbAsk').hidden = !(fbOn && dn && dn.how === 'upload' && !fb && (dn.src !== 'garmin' || gm.feedback));
   $('#fbOut').hidden = !fb;
   if (!fb) return;
   const pend = fb.changes && fb.changes.length && !fb.decided;
@@ -547,6 +547,7 @@ function renderAccount() {
   $('#acctOut').hidden = !!s; $('#acctIn').hidden = !s;
   $('#acctTitle').textContent = s ? 'Your account' : 'Sign in';
   if (s) $('#acctEmailTxt').textContent = s.email || '';
+  renderGarmin();
   if (window.WaymarkRoutes) { $('#syncMine').checked = WaymarkRoutes.syncOn(); $('#mineCount').textContent = WaymarkRoutes.load().length; }
 }
 async function renderAcctLinks() {
@@ -573,7 +574,7 @@ if (A) {
     const b = e.currentTarget;
     if (!b.dataset.armed) { b.dataset.armed = '1'; b.textContent = 'Tap again to delete for good'; setTimeout(() => { delete b.dataset.armed; b.textContent = 'Delete my saved data'; }, 5000); return; }
     delete b.dataset.armed; b.textContent = 'Delete my saved data'; setStatus('#syncStatus', 'Deleting…');
-    try { await A.deleteSaved(); await A.signOut(); renderAccount(); renderAcctLinks(); setStatus('#acctStatus', 'Deleted from your account and signed out. This device still has its copy.'); }
+    try { if (gm.connected) await fetch('/api/garmin/disconnect', { method: 'POST', headers: await authed() }).catch(() => {}); gm.connected = false; await A.deleteSaved(); await A.signOut(); renderAccount(); renderAcctLinks(); setStatus('#acctStatus', 'Deleted from your account and signed out. This device still has its copy.'); }
     catch (err) { setStatus('#syncStatus', err.message, true); }
   };
   $('#syncMine').onchange = e => { WaymarkRoutes.setSync(e.target.checked); A.push().catch(() => {}); setStatus('#syncStatus', e.target.checked ? 'Your usual routes will sync to your account.' : 'Your usual routes stay on this device only.'); };
@@ -595,12 +596,75 @@ async function signedIn() {
   const to = afterSignIn || (plan ? '#w' + currentWeek() : '#setup'); afterSignIn = null;
   if (location.hash === to) route(); else location.hash = to;
 }
+// ---------- Garmin: runs from the watch tick off the plan ----------
+let gm = { on: false, connected: false, feedback: false };
+const authed = async () => { const t = A && await A.token(); return t ? { Authorization: 'Bearer ' + t, 'Content-Type': 'application/json' } : null; };
+async function garminPull(say) {
+  const h = await authed(); if (!h) return;
+  const since = store.get('garminSince', 0);
+  const res = await fetch('/api/garmin/status?since=' + since, { headers: h }).catch(() => null);
+  const data = res && res.ok ? await res.json().catch(() => null) : null;
+  if (!data) return;
+  gm = { on: !!data.on, connected: !!data.connected, feedback: !!data.feedback, since: data.since };
+  renderGarmin();
+  if (!data.connected || !data.runs || !data.runs.length) { if (say) setStatus('#gmStatus', 'Up to date. New runs arrive a few minutes after your watch syncs with Garmin Connect.'); return; }
+  runs = [...data.runs, ...runs]; saveRuns();
+  store.set('garminSince', Math.max(since, ...data.runs.map(r => r.t)));
+  const n = plan ? autoTick(data.runs) : 0;
+  const msg = `${data.runs.length} new run${data.runs.length > 1 ? 's' : ''} from Garmin` + (n ? `, ticked off ${n} session${n > 1 ? 's' : ''}.` : '.');
+  if (say) setStatus('#gmStatus', msg); else if (plan && !$('#vWeek').hidden) setStatus('#weekStatus', msg);
+  if (A.current()) A.push().catch(() => {});
+  route();
+}
+function renderGarmin() {
+  const c = gmConfigOn && A && A.current();
+  $('#garminCard').hidden = !c;
+  $('#gmOff').hidden = gm.connected; $('#gmOn').hidden = !gm.connected;
+  $('#gmFb').checked = gm.feedback; $('#gmFb').closest('label').hidden = !fbOn;
+  $('#gmSince').textContent = gm.since ? ` since ${niceDate(P.isoDay(gm.since - new Date(gm.since).getTimezoneOffset() * 60000))}` : '';
+}
+let gmConfigOn = false;
+$('#gmConnect').onclick = async () => {
+  const h = await authed(); if (!h) { location.hash = '#account'; return; }
+  $('#gmConnect').disabled = true; setStatus('#gmStatus', 'Opening Garmin…');
+  try {
+    const res = await fetch('/api/garmin/start', { method: 'POST', headers: h }); const data = await res.json();
+    if (!res.ok || !data.url) throw new Error(data.error || 'Garmin is not set up yet.');
+    window.waymarkHit && waymarkHit('garmin_connect');
+    location.href = data.url;
+  } catch (err) { setStatus('#gmStatus', err.message, true); $('#gmConnect').disabled = false; }
+};
+$('#gmOut').onclick = async e => {
+  const b = e.currentTarget;
+  if (!b.dataset.armed) { b.dataset.armed = '1'; b.textContent = 'Tap again to disconnect'; setTimeout(() => { delete b.dataset.armed; b.textContent = 'Disconnect Garmin'; }, 5000); return; }
+  delete b.dataset.armed; b.textContent = 'Disconnect Garmin'; setStatus('#gmStatus', 'Disconnecting…');
+  try { await fetch('/api/garmin/disconnect', { method: 'POST', headers: await authed() }); gm.connected = false; store.set('garminSince', 0); renderGarmin(); setStatus('#gmStatus', 'Disconnected, and your Garmin data is deleted from Waymark. Runs already ticked off stay in your plan.'); }
+  catch (err) { setStatus('#gmStatus', 'Could not disconnect: ' + err.message, true); }
+};
+$('#gmSync').onclick = () => garminPull(true);
+$('#gmFb').onchange = async e => {
+  try { await fetch('/api/garmin/settings', { method: 'POST', headers: await authed(), body: JSON.stringify({ feedback: e.target.checked }) }); gm.feedback = e.target.checked; setStatus('#gmStatus', e.target.checked ? 'You can now ask Claude about runs from Garmin.' : 'Runs from Garmin won’t be sent to Claude.'); renderFeedback && curSession && renderFeedback(); }
+  catch (err) { setStatus('#gmStatus', err.message, true); }
+};
+async function startGarmin() {
+  const q = new URLSearchParams(location.search).get('garmin');
+  if (q) {
+    history.replaceState(null, '', location.pathname + location.hash);
+    const say = { ok: 'Garmin connected. New runs will tick off your plan after your watch syncs.', denied: 'Garmin wasn’t connected: permission was not given.', expired: 'That took a while, so please try Connect Garmin again.', off: 'Garmin isn’t set up on Waymark yet.' }[q] || 'Something went wrong connecting Garmin. Please try again.';
+    location.hash = '#account'; setTimeout(() => setStatus('#gmStatus', say, q !== 'ok'), 50);
+  }
+  gmConfigOn = !!(await A.config()).garmin;
+  renderGarmin();
+  if (gmConfigOn && A.current()) await garminPull(false);
+}
 async function startAccounts() {
   if (!A) return;
   try { if (await A.fromLink()) { await signedIn(); } } catch (err) { location.hash = '#account'; setStatus('#acctStatus', err.message, true); }
   renderAcctLinks();
   fbOn = !!(await A.config()).feedback; if (curSession && !$('#vSession').hidden) renderFeedback();
   A.autoSync(() => { reloadState(); route(); });
+  startGarmin().catch(e => console.warn(e.message));
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && gm.connected) garminPull(false); });
 }
 
 addEventListener('hashchange', route);

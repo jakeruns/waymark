@@ -207,7 +207,7 @@ test('accounts: when on, Claude features need sign-in and /api/config says where
   assert.deepEqual(await (await config()).json(), { accounts: false, feedback: false });
   process.env.SUPABASE_URL = 'https://test.supabase.co/'; process.env.SUPABASE_ANON_KEY = 'sb_publishable_test';
   try {
-    assert.deepEqual(await (await config()).json(), { accounts: true, feedback: false, supabaseUrl: 'https://test.supabase.co', supabaseKey: 'sb_publishable_test' });
+    assert.deepEqual(await (await config()).json(), { accounts: true, feedback: false, garmin: false, supabaseUrl: 'https://test.supabase.co', supabaseKey: 'sb_publishable_test' });
     const no = await plan(post({ profile: base, from: 1, to: 3 }));
     assert.equal(no.status, 401); assert.equal((await no.json()).error, 'signin');
     assert.equal((await plan(post({ profile: base, from: 1, to: 3 }, { authorization: 'Bearer wrong-token-0123456789abcdef' }))).status, 401);
@@ -322,4 +322,57 @@ test('fitness: race predictions from best effort, zones from max heart rate', ()
   const sp = P.hrSpread(runs, z, now);
   assert.equal(sp.runs, 3); assert.equal(sp.easyZone, 2);
   assert.equal(P.hrZones(90), null);
+});
+
+test('garmin: connect with PKCE, runs arrive by push and ping, disconnect revokes and deletes', async () => {
+  const mem = new Map();
+  globalThis.__testGetStore = name => ({
+    get: async (k, o) => { const v = mem.get(name + ':' + k); return v == null ? null : o && o.type === 'text' ? v : JSON.parse(v); },
+    set: async (k, v) => { mem.set(name + ':' + k, v); },
+    setJSON: async (k, v) => { mem.set(name + ':' + k, JSON.stringify(v)); },
+    delete: async k => { mem.delete(name + ':' + k); }
+  });
+  Object.assign(process.env, { SUPABASE_URL: 'https://test.supabase.co', SUPABASE_ANON_KEY: 'sb_publishable_test', GARMIN_CLIENT_ID: 'garmin-id', GARMIN_CLIENT_SECRET: 'garmin-secret' });
+  const log = []; const undo = installMockFetch(log);
+  const { default: garmin, toRun } = await import('../netlify/functions/garmin.mjs');
+  const me = { Authorization: 'Bearer good-token-0123456789abcdef' };
+  const call = (path, init = {}) => garmin(new Request('https://waymark.test/api/garmin/' + path, init));
+  try {
+    assert.equal(toRun({ activityType: 'CYCLING', distanceInMeters: 20000, durationInSeconds: 3000, startTimeInSeconds: 1 }), null);
+    assert.equal((await call('start', { method: 'POST' })).status, 401, 'needs sign-in');
+    const { url } = await (await call('start', { method: 'POST', headers: me })).json();
+    const u = new URL(url);
+    assert.equal(u.origin + u.pathname, 'https://connect.garmin.com/oauth2Confirm');
+    assert.equal(u.searchParams.get('code_challenge_method'), 'S256');
+    assert.equal(u.searchParams.get('redirect_uri'), 'https://waymark.test/api/garmin/callback');
+    const state = u.searchParams.get('state');
+    const cb = await call(`callback?code=good-code&state=${state}`);
+    assert.equal(cb.status, 302); assert.match(cb.headers.get('location'), /garmin=ok/);
+    assert.match((await call(`callback?code=good-code&state=${state}`)).headers.get('location'), /garmin=expired/, 'a state works once');
+    const tokenCall = log.find(x => x.url.includes('oauth/token'));
+    assert.equal(tokenCall.body.code_verifier.length >= 43, true);
+    // push: a run and a bike ride for this person, and one for a stranger
+    const push = b => call('push', { method: 'POST', body: JSON.stringify(b) });
+    assert.equal((await push({ activities: [
+      { userId: 'g-123', summaryId: 'a1', activityType: 'RUNNING', activityName: 'Morning Run', startTimeInSeconds: 1765800000, durationInSeconds: 3000, distanceInMeters: 10000, averageHeartRateInBeatsPerMinute: 155, maxHeartRateInBeatsPerMinute: 181 },
+      { userId: 'g-123', summaryId: 'a2', activityType: 'ROAD_BIKING', startTimeInSeconds: 1765810000, durationInSeconds: 3600, distanceInMeters: 30000 },
+      { userId: 'g-999', summaryId: 'x', activityType: 'RUNNING', startTimeInSeconds: 1765800000, durationInSeconds: 3000, distanceInMeters: 10000 }] })).status, 200);
+    await push({ activities: [{ userId: 'g-123', callbackURL: 'https://apis.garmin.com/wellness-api/rest/activities?uploadStartTimeInSeconds=1&uploadEndTimeInSeconds=2&token=t' }] });
+    await push({ activities: [{ userId: 'g-123', callbackURL: 'https://evil.example/steal' }] });
+    const st = await (await call('status', { headers: me })).json();
+    assert.equal(st.connected, true); assert.equal(st.feedback, false, 'Claude feedback is off until they turn it on');
+    assert.deepEqual(st.runs.map(r => [r.id, r.km, r.hr || null]), [['p1', 6, 150], ['a1', 10, 155]]);
+    assert.ok(!log.some(x => x.url.startsWith('https://evil.example')));
+    assert.equal((await (await call('status?since=1765850000000', { headers: me })).json()).runs.length, 1);
+    assert.equal((await (await call('settings', { method: 'POST', headers: me, body: '{"feedback":true}' })).json()).feedback, true);
+    // disconnect: tells Garmin, deletes everything
+    assert.equal((await call('disconnect', { method: 'POST', headers: me })).status, 200);
+    assert.ok(log.some(x => x.url.endsWith('/user/registration')));
+    assert.equal([...mem.keys()].filter(k => k.startsWith('garmin:') && !k.startsWith('garmin:pkce')).length, 0);
+    // deregistration from Garmin's side does the same
+    const { url: url2 } = await (await call('start', { method: 'POST', headers: me })).json();
+    await call(`callback?code=good-code&state=${new URL(url2).searchParams.get('state')}`);
+    await push({ deregistrations: [{ userId: 'g-123' }] });
+    assert.equal((await (await call('status', { headers: me })).json()).connected, false);
+  } finally { undo(); delete globalThis.__testGetStore; for (const k of ['SUPABASE_URL', 'SUPABASE_ANON_KEY', 'GARMIN_CLIENT_ID', 'GARMIN_CLIENT_SECRET']) delete process.env[k]; }
 });

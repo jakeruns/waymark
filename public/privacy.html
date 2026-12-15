@@ -62,8 +62,9 @@ a{color:inherit}
   <h2>Claude (AI) features</h2>
   <p>Building a plan, "Ask Claude", the coach chat and run feedback use Anthropic's Claude. When you use one, we send only what it needs: your plan settings and weekly totals, the route summary, the run's totals and laps, or (for the coach) your plan, logged run totals and the chat so far. Never your routes or location. Nothing is sent until you press the button. Anthropic does not use this data to train its models. Run feedback is off unless you ask for it.</p>
 
-  <h2>Garmin (coming soon)</h2>
-  <p>If you choose to connect Garmin, Garmin will send us a summary of each new run (date, type, distance, time, pace, heart-rate summary, laps). We use it to tick off sessions in your plan and, only if you turn it on, for Claude feedback on that run. Garmin data is never used to train any AI model, never shared with other people, and is deleted when you disconnect Garmin or delete your data.</p>
+  <h2>Garmin</h2>
+  <p>If you connect Garmin (Account, then Connect Garmin, signed in), Garmin sends us a summary of each new activity you record: date, type, distance, time and average and max heart rate. We keep running activities only, up to your latest 400, stored with our hosting provider (Netlify) against your account, plus the sign-in tokens Garmin gives us. We use them to tick off sessions in your plan on your devices. They are sent to Claude (Anthropic) only if you turn on "Claude feedback on runs from Garmin" and then ask for feedback on a run (distance, time and laps, not heart rate). Garmin data is never used to train any AI model, never sold, and never shared with other people.</p>
+  <p>Disconnect Garmin in Account at any time, or remove Waymark in Garmin Connect: either way we ask Garmin to end the connection and delete the Garmin data and tokens we hold. "Delete my saved data" does the same. Runs already ticked off in your plan stay in your plan.</p>
 
   <h2>Usage counts</h2>
   <p>To see which features people use, the app counts events such as "opened the app" or "searched for a route" per day. Each count carries a random id made up by your browser, so we can count devices rather than clicks. It is not a cookie, is not linked to your account, your IP address or your location, and only the site owner can see the daily totals.</p>
