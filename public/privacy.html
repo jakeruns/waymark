@@ -71,8 +71,31 @@ a{color:inherit}
   </ul>
 
   <h2 id="garmin">Garmin</h2>
-  <p>If you connect Garmin (Account, then Connect Garmin, signed in), you sign in on Garmin's own page; we never see your Garmin password. Garmin then sends us a summary of each new activity you record: date, type, device model, distance, time and average and max heart rate. We keep running activities only, up to your latest 400, stored with our hosting provider (Netlify) against your account, plus the sign-in tokens Garmin gives us, which are encrypted. We use them to tick off sessions in your plan and to show your fitness, labelled as coming from Garmin. Whether they go to Claude is covered in the <a href="#ai">AI Transparency Statement</a>. Garmin data is never used to train any AI model, never sold, and never shared with other people.</p>
-  <p>Disconnect Garmin in Account at any time, or remove Waymark in Garmin Connect: either way we end the connection with Garmin and delete the Garmin data and tokens we hold, on our servers and on your device. "Delete my saved data" does the same. Sessions already ticked off stay ticked, without the Garmin numbers. Garmin's own privacy policy is at <a href="https://www.garmin.com/privacy/connect">garmin.com/privacy/connect</a>.</p>
+  <p>If you connect Garmin (Account, then Connect Garmin, signed in), you sign in on Garmin's own page; we never see your Garmin password.</p>
+  <p><strong>What we get.</strong> A summary of each new activity you record: date, type, device model, distance, time, laps and average and max heart rate. We keep running activities only (up to your latest 400) and the sign-in tokens Garmin gives us, which are encrypted. We don't receive GPS tracks, health data (sleep, steps, stress) or your Garmin profile.</p>
+  <p><strong>What we use it for, and nothing else:</strong></p>
+  <ul>
+    <li>ticking off the sessions in your training plan that you've run;</li>
+    <li>showing your runs, race-time predictions and heart rate zones to you, labelled as coming from Garmin;</li>
+    <li>only if you turn it on: Claude run feedback and the coach (see the <a href="#ai">AI Transparency Statement</a>).</li>
+  </ul>
+  <p>Only you can see your Garmin data. It is never used for advertising, never used to train, evaluate or improve any AI model (ours or anyone else's), and never combined with other people's data.</p>
+  <p><strong>Who processes Garmin data for us.</strong> These companies handle it only to run Waymark for you, under contract, and may not use it for anything else:</p>
+  <table>
+    <tr><th>Who</th><th>Role</th><th>What they get</th></tr>
+    <tr><td>Netlify (US)</td><td>Hosting and server code</td><td>Receives Garmin's activity summaries and stores them, with the encrypted tokens, against your account.</td></tr>
+    <tr><td>Supabase (London)</td><td>Account storage</td><td>Your plan and run totals, including runs from Garmin, so they sync between your devices.</td></tr>
+    <tr><td>Anthropic (US)</td><td>AI (Claude)</td><td>Only if you opt in, and only when you ask for feedback or use the coach: a run's distance, time and laps. Never heart rate. Not used for training.</td></tr>
+  </table>
+  <p><strong>We don't sell or share it.</strong> We never sell Garmin data, and never share it with anyone outside the table above. If that ever changed, we would ask you first and you could say no; it would not happen silently.</p>
+  <p><strong>Your control.</strong></p>
+  <ul>
+    <li><strong>See it:</strong> your Garmin runs are on the Fitness page and in your plan.</li>
+    <li><strong>Correct it:</strong> fix the activity in Garmin Connect and it updates here, or untick a session in your plan.</li>
+    <li><strong>Export it:</strong> email us and we'll send you everything we hold from Garmin within 30 days.</li>
+    <li><strong>Withdraw consent and delete it:</strong> tap Disconnect Garmin in Account, or remove Waymark in Garmin Connect. Either way we end the connection with Garmin and delete the Garmin data and tokens we hold, on our servers and on your device. "Delete my saved data" does the same. Turning off the Claude option stops AI use straight away.</li>
+  </ul>
+  <p>Garmin's own privacy policy is at <a href="https://www.garmin.com/privacy/connect">garmin.com/privacy/connect</a>.</p>
 
   <h2>Security</h2>
   <p>All traffic is encrypted (HTTPS). Your saved data is locked so only your account can read it, and the keys for Claude, Garmin and maps are kept on our server, never in the app. If something ever goes wrong with your data we will tell you, and the regulator where required, without delay. To report a security problem or abuse, email <a href="mailto:hello@waymarkrunning.co.uk">hello@waymarkrunning.co.uk</a>.</p>
