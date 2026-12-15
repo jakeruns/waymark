@@ -1685,6 +1685,7 @@ function planCard() {
     const sample = [8, 26, 12, 40, 8, 22, 54];
     $('#pcWeek').innerHTML = bars(sample.map((h, i) => ({ h, cls: h < 10 ? 'rest' : i === 6 || i === 1 ? 'k' : '' })));
     if (ok) { $('#pcEye').textContent = 'Plan complete'; $('#pcTitle').textContent = 'What’s next?'; $('#pcText').textContent = 'Build a fresh plan for your next race.'; }
+    $('#pcSrc').hidden = true;
     card.href = '/plan.html' + (ok ? '#setup' : '');
     card.hidden = !$('#welcome').hidden && !ok;
     return;
@@ -1697,6 +1698,8 @@ function planCard() {
     const dt = dateOf(i), h = d.km ? 14 + Math.round(44 * d.km / maxKm) : 8;
     return { h, cls: [d.km ? (done[dt] ? 'done' : 'k') : 'rest', dt === today ? 'now' : ''].join(' ') };
   }));
+  const g = byDay.map((d, i) => done[dateOf(i)]).find(e => e && e.src === 'garmin'); // Garmin attribution
+  $('#pcSrc').hidden = !g; if (g) $('#pcSrc').textContent = 'Runs from Garmin' + (g.dev ? ' ' + String(g.dev).replace(/^garmin\s*/i, '').replace(/([a-z])(\d)/gi, '$1 $2').replace(/^\w/, c => c.toUpperCase()) : '');
   const started = today >= plan.fw.start;
   const next = byDay.map((d, i) => ({ d, i, dt: dateOf(i) })).find(x => x.dt >= today && x.d.km && !done[x.dt]);
   const t = byDay.find((d, i) => dateOf(i) === today);

@@ -20,6 +20,21 @@ const on = () => !!(process.env.GARMIN_CLIENT_ID && process.env.GARMIN_CLIENT_SE
 const store = async () => (globalThis.__testGetStore || (await import('@netlify/blobs')).getStore)('garmin');
 const b64url = buf => Buffer.from(buf).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const origin = req => { const u = new URL(req.url); return `${u.protocol}//${u.host}`; };
+// Garmin access and refresh tokens are encrypted at rest (AES-256-GCM), with a key derived from the client secret,
+// so the stored blobs alone are no use to anyone. Changing the secret just means people connect Garmin again.
+const tokenKey = () => crypto.createHash('sha256').update('waymark-garmin-tokens:' + process.env.GARMIN_CLIENT_SECRET).digest();
+export function seal(obj) {
+  const iv = crypto.randomBytes(12), c = crypto.createCipheriv('aes-256-gcm', tokenKey(), iv);
+  const body = Buffer.concat([c.update(JSON.stringify(obj), 'utf8'), c.final()]);
+  return [iv, c.getAuthTag(), body].map(b => b.toString('base64')).join('.');
+}
+export function unseal(str) {
+  try {
+    const [iv, tag, body] = String(str).split('.').map(x => Buffer.from(x, 'base64'));
+    const d = crypto.createDecipheriv('aes-256-gcm', tokenKey(), iv); d.setAuthTag(tag);
+    return JSON.parse(Buffer.concat([d.update(body), d.final()]).toString('utf8'));
+  } catch { return null; }
+}
 
 async function tokenRequest(params) {
   const res = await fetch(TOKEN_URL, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -32,11 +47,13 @@ async function tokenRequest(params) {
 }
 // A working access token for this link, refreshing (and saving) it when it is about to run out.
 async function accessFor(S, uid, link) {
-  if (link.exp > Date.now()) return link.access;
-  if (!link.refresh || link.rexp < Date.now()) throw new Error('Garmin sign-in has expired. Connect Garmin again.');
-  Object.assign(link, await tokenRequest({ grant_type: 'refresh_token', refresh_token: link.refresh }));
+  const t = unseal(link.tok);
+  if (!t) throw new Error('Garmin sign-in is unreadable. Connect Garmin again.');
+  if (t.exp > Date.now()) return t.access;
+  if (!t.refresh || t.rexp < Date.now()) throw new Error('Garmin sign-in has expired. Connect Garmin again.');
+  link.tok = seal(await tokenRequest({ grant_type: 'refresh_token', refresh_token: t.refresh }));
   await S.setJSON('link/' + uid, link);
-  return link.access;
+  return unseal(link.tok).access;
 }
 const garminGet = async (token, url) => {
   const res = await fetch(url, { headers: { Authorization: 'Bearer ' + token } });
@@ -49,6 +66,7 @@ export function toRun(a) {
   const km = a.distanceInMeters / 1000, sec = a.durationInSeconds;
   if (sec / km < 150 || sec / km > 900) return null;
   const r = { id: String(a.summaryId || a.activityId || a.startTimeInSeconds), t: a.startTimeInSeconds * 1000, km: +km.toFixed(2), sec: Math.round(sec), name: String(a.activityName || '').slice(0, 60), src: 'garmin' };
+  const dev = String(a.deviceName || '').replace(/[^\w .+-]/g, '').trim().slice(0, 40); if (dev && !/^unknown$/i.test(dev)) r.dev = dev;
   const hr = Math.round(a.averageHeartRateInBeatsPerMinute), mx = Math.round(a.maxHeartRateInBeatsPerMinute);
   if (hr >= 60 && hr <= 230) r.hr = hr; if (mx >= 60 && mx <= 230 && mx >= (r.hr || 0)) r.mx = mx;
   return r;
@@ -77,7 +95,14 @@ export default async (req) => {
     const S = await store();
     const uidOf = async gid => gid ? await S.get('user/' + gid, { type: 'text' }) : null;
     try {
-      for (const d of body.deregistrations || []) { const uid = await uidOf(d.userId); if (uid) await forget(S, uid, d.userId); }
+      // Deregistrations: Garmin doesn't sign webhooks, so check our token really was revoked before deleting,
+      // or anyone who learnt a Garmin user id could disconnect that person.
+      for (const d of body.deregistrations || []) {
+        const uid = await uidOf(d.userId); if (!uid) continue;
+        const link = await S.get('link/' + uid, { type: 'json' });
+        const still = link ? await accessFor(S, uid, link).then(t => fetch(API + '/user/permissions', { headers: { Authorization: 'Bearer ' + t } })).then(r => r.ok).catch(() => false) : false;
+        if (!still) await forget(S, uid, d.userId);
+      }
       for (const p of body.userPermissionsChange || []) {
         const uid = await uidOf(p.userId); if (!uid) continue;
         const link = await S.get('link/' + uid, { type: 'json' }); if (!link) continue;
@@ -117,7 +142,7 @@ export default async (req) => {
       const perms = await garminGet(tok.access, API + '/user/permissions').catch(() => []);
       const old = await S.get('user/' + userId, { type: 'text' });
       if (old && old !== p.uid) await forget(S, old, null); // the Garmin account moved to another Waymark account
-      await S.setJSON('link/' + p.uid, { gid: String(userId), ...tok, perms: Array.isArray(perms) ? perms : [], feedback: false, since: Date.now() });
+      await S.setJSON('link/' + p.uid, { gid: String(userId), tok: seal(tok), perms: Array.isArray(perms) ? perms : [], feedback: false, since: Date.now() });
       await S.set('user/' + userId, p.uid);
       return back('ok');
     } catch (e) { console.error('garmin callback', e.message); return back('error'); }

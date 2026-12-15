@@ -64,7 +64,8 @@ export default async (req) => {
     `Whole block: ${weeks.join('; ') || 'not given'}.`,
     '', 'Last two weeks of the plan (with what was done):', ...(recent.length ? recent.map(desc) : ['none']),
     '', 'Sessions you may change (today and the next three weeks):', ...(upcoming.length ? upcoming.map(desc) : ['none']),
-    '', 'Runs logged in the last 8 weeks:', ...(runs.length ? runs : ['none'])
+    '', 'Runs logged in the last 8 weeks:', ...(runs.length ? runs : ['none']),
+    b.garminHidden === true ? '\nSome runs synced from the runner\'s Garmin are not shared with you (they have not opted in), so a session that looks missed may have been run. Don\'t assume missed sessions; ask if it matters.' : null
   ].filter(x => x !== null).join('\n');
 
   // Earlier chat, oldest first. Claude's earlier turns are given back as plain text.

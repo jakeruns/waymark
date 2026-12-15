@@ -31,7 +31,7 @@ a{color:inherit}
   <div style="max-width:680px;margin:0 auto">
     <a href="/">← Waymark</a>
     <h1>Privacy</h1>
-    <div style="opacity:.9">What we keep, who sees it, and how to delete it. Last updated 14 December 2026.</div>
+    <div style="opacity:.9">What we keep, who sees it, and how to delete it. Last updated 15 December 2026.</div>
   </div>
 </header>
 <main>
@@ -45,7 +45,7 @@ a{color:inherit}
   <ul>
     <li>your email address, to send you sign-in codes;</li>
     <li>your training plan and its settings (race, date, goal, run days, any note you add);</li>
-    <li>runs you mark as done or upload: date, distance, time, pace, laps and average and max heart rate (not the GPS trace);</li>
+    <li>runs you mark as done, upload or get from Garmin: date, distance, time, pace, laps, average and max heart rate and, for Garmin, the device model (not the GPS trace);</li>
     <li>the max and resting heart rate you set on the Fitness page;</li>
     <li>your usual routes, only if you turn on syncing them;</li>
     <li>your favourite routes and usual pace;</li>
@@ -59,12 +59,23 @@ a{color:inherit}
   <h2>Your usual routes</h2>
   <p>To suggest routes you already love, Waymark also reads the GPS tracks of your runs from the last 6 months, on your device, and keeps the routes you run again and again. Because these show where your runs start, they stay in your browser on this device. They are never sent to Claude. They only go to your account if you tick "Also sync my usual routes" on the account screen, and you can delete any of them from Favourites &amp; my routes.</p>
 
-  <h2>Claude (AI) features</h2>
-  <p>Building a plan, "Ask Claude", the coach chat and run feedback use Anthropic's Claude. When you use one, we send only what it needs: your plan settings and weekly totals, the route summary, the run's totals and laps, or (for the coach) your plan, logged run totals and the chat so far. Never your routes or location. Nothing is sent until you press the button. Anthropic does not use this data to train its models. Run feedback is off unless you ask for it.</p>
+  <h2 id="ai">AI Transparency Statement</h2>
+  <p>Waymark uses one AI system: <strong>Claude, made by Anthropic</strong>, through Anthropic's paid API. Here is exactly how.</p>
+  <ul>
+    <li><strong>What it does.</strong> Claude writes your training plan, answers "Ask Claude" about a route, gives feedback on a run, and powers the coach chat. Waymark's own code then checks Claude's suggestions (for example, it refuses to grow a week by more than 10%), and nothing changes in your plan until you tap to accept it.</li>
+    <li><strong>What is sent.</strong> Only what the feature needs, and only when you press its button: your plan settings and weekly totals, a route summary, a run's distance, time and laps, or (for the coach) your plan, logged run totals and the chat so far. Never your routes, GPS tracks, location, heart rate or email address.</li>
+    <li><strong>Garmin data and AI.</strong> Runs from Garmin are sent to Claude only if you turn on "Let Claude use my Garmin runs" in Account. It is off by default, and you can turn it off at any time; from then on, your Garmin runs are left out of everything sent to Claude.</li>
+    <li><strong>No training.</strong> Anthropic does not use data sent through its API to train its models. Waymark does not train, fine-tune or evaluate any AI model, and does not build any AI knowledge base, with your data or with Garmin data.</li>
+    <li><strong>Human in charge.</strong> Claude's answers are suggestions, not medical advice. Listen to your body, and see a professional for injury or health worries.</li>
+    <li><strong>Saying no.</strong> Every AI feature is optional. The routes, plan view, fitness page and Garmin tick-off all work without them.</li>
+  </ul>
 
-  <h2>Garmin</h2>
-  <p>If you connect Garmin (Account, then Connect Garmin, signed in), Garmin sends us a summary of each new activity you record: date, type, distance, time and average and max heart rate. We keep running activities only, up to your latest 400, stored with our hosting provider (Netlify) against your account, plus the sign-in tokens Garmin gives us. We use them to tick off sessions in your plan on your devices. They are sent to Claude (Anthropic) only if you turn on "Claude feedback on runs from Garmin" and then ask for feedback on a run (distance, time and laps, not heart rate). Garmin data is never used to train any AI model, never sold, and never shared with other people.</p>
-  <p>Disconnect Garmin in Account at any time, or remove Waymark in Garmin Connect: either way we ask Garmin to end the connection and delete the Garmin data and tokens we hold. "Delete my saved data" does the same. Runs already ticked off in your plan stay in your plan.</p>
+  <h2 id="garmin">Garmin</h2>
+  <p>If you connect Garmin (Account, then Connect Garmin, signed in), you sign in on Garmin's own page; we never see your Garmin password. Garmin then sends us a summary of each new activity you record: date, type, device model, distance, time and average and max heart rate. We keep running activities only, up to your latest 400, stored with our hosting provider (Netlify) against your account, plus the sign-in tokens Garmin gives us, which are encrypted. We use them to tick off sessions in your plan and to show your fitness, labelled as coming from Garmin. Whether they go to Claude is covered in the <a href="#ai">AI Transparency Statement</a>. Garmin data is never used to train any AI model, never sold, and never shared with other people.</p>
+  <p>Disconnect Garmin in Account at any time, or remove Waymark in Garmin Connect: either way we end the connection with Garmin and delete the Garmin data and tokens we hold, on our servers and on your device. "Delete my saved data" does the same. Sessions already ticked off stay ticked, without the Garmin numbers. Garmin's own privacy policy is at <a href="https://www.garmin.com/privacy/connect">garmin.com/privacy/connect</a>.</p>
+
+  <h2>Security</h2>
+  <p>All traffic is encrypted (HTTPS). Your saved data is locked so only your account can read it, and the keys for Claude, Garmin and maps are kept on our server, never in the app. If something ever goes wrong with your data we will tell you, and the regulator where required, without delay. To report a security problem or abuse, email <a href="mailto:hello@waymarkrunning.co.uk">hello@waymarkrunning.co.uk</a>.</p>
 
   <h2>Usage counts</h2>
   <p>To see which features people use, the app counts events such as "opened the app" or "searched for a route" per day. Each count carries a random id made up by your browser, so we can count devices rather than clicks. It is not a cookie, is not linked to your account, your IP address or your location, and only the site owner can see the daily totals.</p>
@@ -75,7 +86,8 @@ a{color:inherit}
     <tr><td>Netlify (hosting)</td><td>Normal web requests, including your IP address. Runs our server code.</td></tr>
     <tr><td>Supabase (London)</td><td>Your account and saved data, as above.</td></tr>
     <tr><td>Resend</td><td>Your email address, to deliver sign-in codes.</td></tr>
-    <tr><td>Anthropic (Claude)</td><td>Only what a Claude feature needs, when you use it.</td></tr>
+    <tr><td>Anthropic (Claude)</td><td>Only what a Claude feature needs, when you use it. See the <a href="#ai">AI Transparency Statement</a>.</td></tr>
+    <tr><td>Garmin</td><td>Only if you connect it: Garmin sends us your activity summaries, as above.</td></tr>
     <tr><td>OpenRouteService (HeiGIT, Germany)</td><td>Route start and waypoints, through our server, to plan routes.</td></tr>
     <tr><td>postcodes.io, OpenStreetMap (Nominatim, Overpass, map tiles)</td><td>Postcodes, place searches and the map area you're looking at.</td></tr>
     <tr><td>Google Fonts</td><td>Your IP address, when loading the app's typeface.</td></tr>
@@ -89,7 +101,7 @@ a{color:inherit}
   <p>Under UK GDPR you can ask to see, correct, export or delete your data, or object to how we use it. We rely on your consent and on providing the service you asked for. If you're unhappy with how we handle it you can complain to the Information Commissioner's Office (ico.org.uk).</p>
 
   <h2>Contact</h2>
-  <p>Email <a href="mailto:hello@waymarkrunning.co.uk">hello@waymarkrunning.co.uk</a>.</p>
+  <p>See also our <a href="/terms.html">Terms of use</a>. Email <a href="mailto:hello@waymarkrunning.co.uk">hello@waymarkrunning.co.uk</a>.</p>
 </main>
 </body>
 </html>

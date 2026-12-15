@@ -78,6 +78,7 @@ input:focus-visible,button:focus-visible,a:focus-visible,textarea:focus-visible{
 .steps li{display:flex;justify-content:space-between;gap:10px;padding:8px 10px;border-radius:8px;background:var(--chip);font-size:15px}
 .steps li.fx{background:light-dark(#fde8d7,#44290f)}
 .done{background:light-dark(#e3f2e8,#173a28);border-radius:10px;padding:10px 12px;font-size:15px}
+.gsrc{display:block;font-weight:700;font-size:13px;letter-spacing:.02em;margin-bottom:4px}.meta .gsrc{display:inline;margin:0}
 .row{display:flex;gap:8px;flex-wrap:wrap}.row>*{flex:1}
 .filebtn{display:flex;align-items:center;justify-content:center;min-height:44px;padding:8px 14px;border-radius:10px;border:1px dashed var(--run);color:var(--run);cursor:pointer;font-weight:600;text-align:center}
 .card .status:empty{display:none}
@@ -283,6 +284,7 @@ main{width:100%;max-width:1184px;margin:0 auto;padding:24px 32px 48px;gap:16px}
       <div class="bar"><a id="fitBack" href="#">‹ Back</a><label class="topbtn" for="fitUp" style="cursor:pointer">Upload runs</label></div>
       <h1>Your fitness</h1>
       <span style="font-size:15px;opacity:.92">From the runs you upload from Garmin or Strava. Worked out on this device.</span>
+      <span class="gsrc" id="fitGarmin" style="margin-top:6px" hidden></span>
     </div>
     <main>
       <input type="file" id="fitUp" multiple accept=".zip,.fit,.gpx,.tcx,.gz,.csv,.json" hidden>
@@ -323,6 +325,7 @@ main{width:100%;max-width:1184px;margin:0 auto;padding:24px 32px 48px;gap:16px}
           <p class="lbl"><label for="acctEmail">Your email</label></p>
           <input type="email" id="acctEmail" autocomplete="email" inputmode="email" placeholder="you@example.com" required style="width:100%;min-height:44px;padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:var(--chip)">
           <button class="primary" style="width:100%;margin-top:10px" id="sendCode">Email me a sign-in code</button>
+          <p class="sub" style="margin:8px 0 0;font-size:13px">By signing in you agree to our <a href="/terms.html">Terms</a> and <a href="/privacy.html">Privacy notice</a>.</p>
         </form>
         <form id="codeForm" hidden style="margin-top:14px">
           <p class="lbl"><label for="acctCode">Code from the email</label></p>
@@ -346,17 +349,18 @@ main{width:100%;max-width:1184px;margin:0 auto;padding:24px 32px 48px;gap:16px}
         <div id="gmOff">
           <p class="sub" style="margin-top:0">Connect your Garmin account and new runs from your watch tick off your plan by themselves, with heart rate, no uploads needed.</p>
           <button type="button" class="primary" id="gmConnect" style="width:100%;margin-top:10px">Connect Garmin</button>
+          <p class="sub" style="margin:8px 0 0;font-size:13px">You sign in on Garmin’s own page. By connecting you agree to our <a href="/terms.html#garmin">Terms</a> and <a href="/privacy.html#garmin">Privacy notice</a>.</p>
         </div>
         <div id="gmOn" hidden>
           <p style="margin:0">Connected to Garmin Connect<span class="sub" id="gmSince"></span></p>
-          <label class="sub" style="display:flex;gap:10px;align-items:flex-start;margin-top:12px"><input type="checkbox" id="gmFb" style="width:20px;height:20px;margin-top:2px;flex:none"><span>Let me ask Claude for feedback on runs from Garmin. Off by default: Garmin runs are only sent to Claude (Anthropic) when you ask for feedback on one, and are never used to train AI.</span></label>
+          <label class="sub" style="display:flex;gap:10px;align-items:flex-start;margin-top:12px"><input type="checkbox" id="gmFb" style="width:20px;height:20px;margin-top:2px;flex:none"><span>Let Claude use my Garmin runs for run feedback and the coach. Off by default. When on, a run's distance, time and splits go to Claude (Anthropic) only when you ask about it or chat with the coach. Never used to train AI. <a href="/privacy.html#ai">How Waymark uses AI</a></span></label>
           <div class="row" style="margin-top:12px"><button type="button" id="gmSync">Check for new runs</button><button type="button" id="gmOut">Disconnect Garmin</button></div>
         </div>
         <p class="status" id="gmStatus" role="status"></p>
-        <p class="sub">Garmin and Garmin Connect are trademarks of Garmin Ltd. Data from your Garmin device is used only to track your plan, and is deleted when you disconnect. <a href="/privacy.html">Privacy</a></p>
+        <p class="sub">Garmin and Garmin Connect are trademarks of Garmin Ltd. Data from your Garmin device is used only to track your plan, and is deleted when you disconnect. Waymark is not made or endorsed by Garmin. <a href="/privacy.html#garmin">Privacy</a> · <a href="/terms.html#garmin">Terms</a></p>
       </div>
       <p class="sub" style="text-align:center">Signing in on a new device brings your saved plan with you, replacing what is on that device.</p>
-      <p class="sub" style="text-align:center"><a href="/privacy.html">Privacy: what we keep and who sees it</a></p>
+      <p class="sub" style="text-align:center"><a href="/privacy.html">Privacy: what we keep and who sees it</a> · <a href="/terms.html">Terms</a> · <a href="/terms.html#report">Report a problem</a></p>
     </main>
   </section>
 </div>

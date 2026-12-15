@@ -121,6 +121,7 @@ html,body{overscroll-behavior-y:none}
 .pc-week i{display:block;width:9px;border-radius:5px;background:rgba(255,255,255,.38);position:relative}
 .pc-week i.k{background:#fff}.pc-week i.done{background:#7fe0a8}.pc-week i.rest{background:rgba(255,255,255,.18)}
 .pc-week i.now{outline:2px solid #fff;outline-offset:2px}
+.pc-src{grid-column:1/-1;font-size:13px;font-weight:700;margin-top:8px}
 .pc-week i::after{content:attr(data-d);position:absolute;bottom:-17px;left:50%;transform:translateX(-50%);font:600 10px Barlow,sans-serif;opacity:.75}
 .pc-cta{grid-column:1/-1;justify-self:start;margin-top:12px;background:#fff;color:#163d7a;font-weight:700;padding:10px 18px;border-radius:99px;min-height:24px;display:inline-flex;align-items:center;gap:6px}
 .pc-bar{grid-column:1/-1;height:4px;border-radius:2px;background:rgba(255,255,255,.2);margin-top:10px;overflow:hidden}.pc-bar>i{display:block;height:100%;background:#fff;border-radius:2px}
@@ -146,6 +147,7 @@ html,body{overscroll-behavior-y:none}
       <b id="pcTitle">Training for a race?</b>
       <span class="pc-text" id="pcText">Get a week-by-week plan for 5K to marathon, with a green route for every run.</span>
       <span class="pc-week" id="pcWeek" aria-hidden="true"></span>
+      <span class="pc-src" id="pcSrc" hidden></span>
       <span class="pc-cta" id="pcCta">Build my plan <span aria-hidden="true">→</span></span>
     </a>
     <div class="install" id="install"><span id="installTxt"></span><span class="row" style="flex:none"><button type="button" class="primary" id="installBtn" hidden>Install</button><button type="button" id="installX" aria-label="Dismiss">✕</button></span></div>
@@ -308,7 +310,7 @@ html,body{overscroll-behavior-y:none}
         <li>Use "Send to Device" and sync your watch. The course appears under Navigation, then Courses.</li>
       </ol>
     </details>
-    <p class="sub" style="margin-top:18px">Routing, elevation and search by openrouteservice.org. Postcodes by postcodes.io. Map data, green paths, lamps and tracks © OpenStreetMap contributors (ODbL), via Overture Maps. Hill heights from AWS Terrain Tiles. <a href="/privacy.html">Privacy</a></p>
+    <p class="sub" style="margin-top:18px">Routing, elevation and search by openrouteservice.org. Postcodes by postcodes.io. Map data, green paths, lamps and tracks © OpenStreetMap contributors (ODbL), via Overture Maps. Hill heights from AWS Terrain Tiles. <a href="/privacy.html">Privacy</a> · <a href="/terms.html">Terms</a></p>
   </main>
 </div>
 

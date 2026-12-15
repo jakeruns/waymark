@@ -25,10 +25,15 @@ function reloadState() { plan = store.get('plan', null); done = store.get('planD
 // Runs from several files of one export can repeat (summary + .fit): keep one per start time, with heart rate when any copy has it.
 const saveRuns = () => {
   const by = new Map();
-  for (const r of runs) { const k = Math.round(r.t / 120000), o = by.get(k); if (!o) by.set(k, { ...r }); else { o.hr = o.hr || r.hr; o.mx = o.mx || r.mx; } }
+  for (const r of runs) { const k = Math.round(r.t / 120000), o = by.get(k); if (!o) by.set(k, { ...r }); else { o.hr = o.hr || r.hr; o.mx = o.mx || r.mx; if (r.src === 'garmin') { o.src = 'garmin'; o.dev = o.dev || r.dev; } } }
   runs = [...by.values()].sort((a, b) => b.t - a.t).slice(0, 3000);
-  store.set('planRuns', runs.map(r => ({ t: r.t, km: +r.km.toFixed(2), sec: Math.round(r.sec), ...(r.hr ? { hr: r.hr } : {}), ...(r.mx ? { mx: r.mx } : {}) })));
+  store.set('planRuns', runs.map(r => ({ t: r.t, km: +r.km.toFixed(2), sec: Math.round(r.sec), ...(r.hr ? { hr: r.hr } : {}), ...(r.mx ? { mx: r.mx } : {}), ...(r.src === 'garmin' ? { src: 'garmin', ...(r.dev ? { dev: r.dev } : {}) } : {}) })));
 };
+// Garmin's rules: data from a Garmin device is labelled "Garmin [device model]" wherever it is shown,
+// and it only goes to Claude when the person has opted in (gm.feedback).
+const garminName = dev => 'Garmin' + (dev ? ' ' + String(dev).replace(/^garmin\s*/i, '').replace(/([a-z])(\d)/gi, '$1 $2').replace(/^\w/, c => c.toUpperCase()) : '');
+const fromGarmin = x => !!x && x.src === 'garmin';
+const forClaude = x => !fromGarmin(x) || gm.feedback;
 
 // ---------- 1. goal ----------
 function defaultSetup() {
@@ -158,7 +163,8 @@ function renderWeek(n) {
   $('#wkTitle').textContent = `Week ${n} of ${plan.weeks.length}`;
   const planned = wk.days.reduce((s, d) => s + d.km, 0);
   const did = wk.days.reduce((s, d) => s + (done[dayDate(wk, d.day)] ? (done[dayDate(wk, d.day)].km || d.km) : 0), 0);
-  $('#wkMeta').innerHTML = `<span><b>${Math.round(planned)}</b> km planned</span><span><b>${Math.round(did)}</b> km done</span><span>${esc(fwk.phase)}${fwk.cut ? ' · easier week' : ''}</span>`;
+  $('#wkMeta').innerHTML = `<span><b>${Math.round(planned)}</b> km planned</span><span><b>${Math.round(did)}</b> km done</span><span>${esc(fwk.phase)}${fwk.cut ? ' · easier week' : ''}</span>` +
+    (wk.days.some(d => fromGarmin(done[dayDate(wk, d.day)])) ? `<span class="gsrc">Runs from ${esc(garminName(wk.days.map(d => done[dayDate(wk, d.day)]).find(fromGarmin).dev))}</span>` : '');
   $('#wkProg').style.width = Math.min(100, Math.round(100 * did / Math.max(1, planned))) + '%';
   $('#weeks').innerHTML = plan.weeks.map(w => `<button type="button" data-n="${w.n}" aria-current="${w.n === n}">Wk ${w.n}</button>`).join('');
   $('#weeks').querySelectorAll('button').forEach(b => b.onclick = () => { location.hash = '#w' + b.dataset.n; });
@@ -185,7 +191,7 @@ function autoTick(acts) {
     const r = P.matchRun(acts, date, d.km);
     if (r && Math.abs(P.parseDay(date) - Date.UTC(new Date(r.t).getUTCFullYear(), new Date(r.t).getUTCMonth(), new Date(r.t).getUTCDate())) < P.DAY_MS * 1.5) {
       if (Object.values(done).some(x => x.t === r.t && x !== done[date])) continue; // one run, one session
-      done[date] = { km: +r.km.toFixed(2), sec: Math.round(r.sec), t: r.t, how: 'upload', ...(r.src === 'garmin' ? { src: 'garmin' } : {}), ...(r.laps ? { laps: r.laps } : {}) }; n++;
+      done[date] = { km: +r.km.toFixed(2), sec: Math.round(r.sec), t: r.t, how: 'upload', ...(r.src === 'garmin' ? { src: 'garmin', ...(r.dev ? { dev: r.dev } : {}) } : {}), ...(r.laps ? { laps: r.laps } : {}) }; n++;
     }
   }
   store.set('planDone', done);
@@ -272,6 +278,7 @@ function renderDone() {
   if (['easy', 'recovery'].includes(d.type) && pace < pc.easy - 20) bits.push(`Quick for ${d.type === 'recovery' ? 'a recovery' : 'an easy'} run. Easy days work best properly easy, around ${P.fmtPace(d.type === 'recovery' ? pc.recovery : pc.easy)}.`);
   else if (Math.abs(off) <= 0.15) bits.push('Right on target.');
   $('#doneBox').textContent = bits.join(' ');
+  if (fromGarmin(dn)) $('#doneBox').insertAdjacentHTML('afterbegin', `<span class="gsrc">${esc(garminName(dn.dev))}</span>`);
   renderFeedback();
 }
 
@@ -323,7 +330,8 @@ function applyChanges(date) {
 $('#fbBtn').onclick = async () => {
   const { date, d } = curSession, dn = done[date], at = sessionAt(date);
   const planned = at.wk.days.reduce((s, x) => s + x.km, 0);
-  const did = at.wk.days.reduce((s, x) => { const e = done[dayDate(at.wk, x.day)]; return s + (e ? (e.km || x.km) : 0); }, 0);
+  const did = at.wk.days.reduce((s, x) => { const e = done[dayDate(at.wk, x.day)]; return s + (e && forClaude(e) ? (e.km || x.km) : 0); }, 0);
+  if (!forClaude(dn)) return;
   const body = {
     race: `${plan.fw.raceName} on ${plan.fw.raceDate}${plan.profile.goal ? ', goal ' + plan.profile.goal : ''}`,
     paces: plan.pc, week: { planned: Math.round(planned), done: Math.round(did), phase: plan.fw.weeks[at.wk.n - 1].phase, n: at.wk.n, of: plan.weeks.length },
@@ -386,17 +394,19 @@ const saveCoach = () => { coach = coach.slice(-60); store.set('coach', coach); }
 const IDEAS = ['How is my training going?', "I can't run on Thursday this week", 'My legs feel heavy, should I ease off?', 'Am I on track for my goal?'];
 function weekOf(date) { const s = sessionAt(date); return s ? s.wk : null; }
 function coachContext() {
-  const today = todayIso(), sess = (from, n) => { const out = []; for (let k = 0; k < n; k++) { const dt = addDays(from, k), s = sessionAt(dt); if (s) { const dn = done[dt]; out.push({ date: dt, ...s.d, done: dn ? { km: dn.km || s.d.km, sec: dn.sec || null } : null }); } } return out; };
+  const ok = Object.fromEntries(Object.entries(done).filter(([, e]) => forClaude(e)));
+  const today = todayIso(), sess = (from, n) => { const out = []; for (let k = 0; k < n; k++) { const dt = addDays(from, k), s = sessionAt(dt); if (s) { const dn = ok[dt]; out.push({ date: dt, ...s.d, done: dn ? { km: dn.km || s.d.km, sec: dn.sec || null } : null }); } } return out; };
   const weeks = plan.weeks.map((w, i) => {
     const mon = plan.fw.weeks[i].monday, past = addDays(mon, 6) < today;
     return { n: w.n, phase: plan.fw.weeks[i].phase, planned: Math.round(w.days.reduce((a, x) => a + x.km, 0)), long: Math.max(...w.days.map(x => x.km)),
-      done: past || mon <= today ? Math.round(w.days.reduce((a, x) => { const e = done[addDays(mon, x.day)]; return a + (e ? (e.km || x.km) : 0); }, 0)) : undefined };
+      done: past || mon <= today ? Math.round(w.days.reduce((a, x) => { const e = ok[addDays(mon, x.day)]; return a + (e ? (e.km || x.km) : 0); }, 0)) : undefined };
   });
   const since = Date.now() - 56 * P.DAY_MS;
   return {
     today, race: `${plan.fw.raceName} on ${plan.fw.raceDate}${plan.profile.goal ? ', goal ' + plan.profile.goal : ''}`, note: plan.profile.note || '',
     paces: plan.pc, weeks, recent: sess(addDays(today, -14), 14), upcoming: sess(today, 21),
-    runs: runs.filter(r => r.t >= since).slice(0, 40).map(r => ({ date: P.isoDay(r.t - new Date(r.t).getTimezoneOffset() * 60000), km: r.km, sec: r.sec }))
+    ...(gm.feedback ? {} : { garminHidden: runs.some(fromGarmin) || Object.values(done).some(fromGarmin) }),
+    runs: runs.filter(r => r.t >= since && forClaude(r)).slice(0, 40).map(r => ({ date: P.isoDay(r.t - new Date(r.t).getTimezoneOffset() * 60000), km: r.km, sec: r.sec }))
   };
 }
 function renderCoach() {
@@ -470,6 +480,8 @@ function renderFitness() {
   hrSet = store.get('hrSet', {});
   $('#fitBack').href = lastView === '#fitness' || lastView === '#account' ? '#' : lastView;
   const now = Date.now(), pr = P.predict(runs, now);
+  const gRun = runs.find(fromGarmin);
+  $('#fitGarmin').hidden = !gRun; if (gRun) $('#fitGarmin').textContent = `Includes data from ${garminName(gRun.dev)}`;
   $('#fitEmpty').hidden = !!runs.length;
   $('#predCard').hidden = !pr;
   if (pr) {
@@ -480,7 +492,7 @@ function renderFitness() {
     }).join('');
     const src = [...new Map(Object.values(pr.races).map(r => [r.from.t, r.from])).values()];
     $('#predFrom').textContent = `From your best effort${src.length > 1 ? 's' : ''} in the last 4 months: ` +
-      src.map(r => `${r.km} km on ${niceDate(P.isoDay(r.t - new Date(r.t).getTimezoneOffset() * 60000))} in ${P.fmtTime(r.sec)}`).join(', ') + '. ' +
+      src.map(r => `${r.km} km on ${niceDate(P.isoDay(r.t - new Date(r.t).getTimezoneOffset() * 60000))} in ${P.fmtTime(r.sec)}${(g => g ? ` (${garminName(g.dev)})` : '')(runs.find(x => x.t === r.t && fromGarmin(x)))}`).join(', ') + '. ' +
       'These assume you train for the distance, and the longer the race, the more it depends on your long runs. A recent race or hard parkrun gives the sharpest read.' + (pr.stale ? ' Your latest run is a while ago, so upload newer runs for a fresher read.' : '');
     const p = pr.races[mine];
     $('#useGoal').hidden = !p || setup.goal === p.time;
@@ -574,7 +586,7 @@ if (A) {
     const b = e.currentTarget;
     if (!b.dataset.armed) { b.dataset.armed = '1'; b.textContent = 'Tap again to delete for good'; setTimeout(() => { delete b.dataset.armed; b.textContent = 'Delete my saved data'; }, 5000); return; }
     delete b.dataset.armed; b.textContent = 'Delete my saved data'; setStatus('#syncStatus', 'Deleting…');
-    try { if (gm.connected) await fetch('/api/garmin/disconnect', { method: 'POST', headers: await authed() }).catch(() => {}); gm.connected = false; await A.deleteSaved(); await A.signOut(); renderAccount(); renderAcctLinks(); setStatus('#acctStatus', 'Deleted from your account and signed out. This device still has its copy.'); }
+    try { if (gm.connected) await fetch('/api/garmin/disconnect', { method: 'POST', headers: await authed() }).catch(() => {}); gm.connected = false; purgeGarmin(); await A.deleteSaved(); await A.signOut(); renderAccount(); renderAcctLinks(); setStatus('#acctStatus', 'Deleted from your account and signed out. This device still has its copy.'); }
     catch (err) { setStatus('#syncStatus', err.message, true); }
   };
   $('#syncMine').onchange = e => { WaymarkRoutes.setSync(e.target.checked); A.push().catch(() => {}); setStatus('#syncStatus', e.target.checked ? 'Your usual routes will sync to your account.' : 'Your usual routes stay on this device only.'); };
@@ -605,6 +617,7 @@ async function garminPull(say) {
   const res = await fetch('/api/garmin/status?since=' + since, { headers: h }).catch(() => null);
   const data = res && res.ok ? await res.json().catch(() => null) : null;
   if (!data) return;
+  if (!data.connected && gm.connected === false && (runs.some(fromGarmin) || Object.values(done).some(fromGarmin))) purgeGarmin(); // disconnected in Garmin Connect
   gm = { on: !!data.on, connected: !!data.connected, feedback: !!data.feedback, since: data.since };
   renderGarmin();
   if (!data.connected || !data.runs || !data.runs.length) { if (say) setStatus('#gmStatus', 'Up to date. New runs arrive a few minutes after your watch syncs with Garmin Connect.'); return; }
@@ -616,11 +629,18 @@ async function garminPull(say) {
   if (A.current()) A.push().catch(() => {});
   route();
 }
+// Remove Garmin data from this device (and the synced copy). Sessions it ticked off stay ticked, without the Garmin numbers.
+function purgeGarmin() {
+  runs = runs.filter(r => !fromGarmin(r)); saveRuns();
+  for (const [date, e] of Object.entries(done)) if (fromGarmin(e)) { const s = sessionAt(date); done[date] = { km: s ? s.d.km : e.km, how: 'manual' }; }
+  store.set('planDone', done); store.set('garminSince', 0);
+  if (A && A.current()) A.push().catch(() => {});
+}
 function renderGarmin() {
   const c = gmConfigOn && A && A.current();
   $('#garminCard').hidden = !c;
   $('#gmOff').hidden = gm.connected; $('#gmOn').hidden = !gm.connected;
-  $('#gmFb').checked = gm.feedback; $('#gmFb').closest('label').hidden = !fbOn;
+  $('#gmFb').checked = gm.feedback;
   $('#gmSince').textContent = gm.since ? ` since ${niceDate(P.isoDay(gm.since - new Date(gm.since).getTimezoneOffset() * 60000))}` : '';
 }
 let gmConfigOn = false;
@@ -638,12 +658,12 @@ $('#gmOut').onclick = async e => {
   const b = e.currentTarget;
   if (!b.dataset.armed) { b.dataset.armed = '1'; b.textContent = 'Tap again to disconnect'; setTimeout(() => { delete b.dataset.armed; b.textContent = 'Disconnect Garmin'; }, 5000); return; }
   delete b.dataset.armed; b.textContent = 'Disconnect Garmin'; setStatus('#gmStatus', 'Disconnecting…');
-  try { await fetch('/api/garmin/disconnect', { method: 'POST', headers: await authed() }); gm.connected = false; store.set('garminSince', 0); renderGarmin(); setStatus('#gmStatus', 'Disconnected, and your Garmin data is deleted from Waymark. Runs already ticked off stay in your plan.'); }
+  try { await fetch('/api/garmin/disconnect', { method: 'POST', headers: await authed() }); gm.connected = false; purgeGarmin(); renderGarmin(); route(); setStatus('#gmStatus', 'Disconnected. Your Garmin data is deleted from Waymark, including this device. Sessions it ticked off stay ticked.'); }
   catch (err) { setStatus('#gmStatus', 'Could not disconnect: ' + err.message, true); }
 };
 $('#gmSync').onclick = () => garminPull(true);
 $('#gmFb').onchange = async e => {
-  try { await fetch('/api/garmin/settings', { method: 'POST', headers: await authed(), body: JSON.stringify({ feedback: e.target.checked }) }); gm.feedback = e.target.checked; setStatus('#gmStatus', e.target.checked ? 'You can now ask Claude about runs from Garmin.' : 'Runs from Garmin won’t be sent to Claude.'); renderFeedback && curSession && renderFeedback(); }
+  try { await fetch('/api/garmin/settings', { method: 'POST', headers: await authed(), body: JSON.stringify({ feedback: e.target.checked }) }); gm.feedback = e.target.checked; setStatus('#gmStatus', e.target.checked ? 'Claude can now use your Garmin runs for feedback and coaching.' : 'Runs from Garmin won’t be sent to Claude.'); renderFeedback && curSession && renderFeedback(); }
   catch (err) { setStatus('#gmStatus', err.message, true); }
 };
 async function startGarmin() {

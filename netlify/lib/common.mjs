@@ -50,6 +50,9 @@ export async function getUser(req) {
   const u = await res.json().catch(() => null);
   if (!u || !u.id) return null;
   const user = { id: u.id, email: u.email || '' };
+  // Restrict an account that misuses Waymark: list its email or user id in Netlify env WAYMARK_BLOCKED (comma-separated).
+  const blocked = (process.env.WAYMARK_BLOCKED || '').toLowerCase().split(',').map(x => x.trim()).filter(Boolean);
+  if (blocked.includes(user.id.toLowerCase()) || (user.email && blocked.includes(user.email.toLowerCase()))) return null;
   if (userCache.size > 500) userCache.clear();
   userCache.set(m[1], { user, until: Date.now() + 5 * 60_000 });
   return user;

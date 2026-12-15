@@ -349,6 +349,7 @@ test('garmin: connect with PKCE, runs arrive by push and ping, disconnect revoke
     const cb = await call(`callback?code=good-code&state=${state}`);
     assert.equal(cb.status, 302); assert.match(cb.headers.get('location'), /garmin=ok/);
     assert.match((await call(`callback?code=good-code&state=${state}`)).headers.get('location'), /garmin=expired/, 'a state works once');
+    assert.ok(![...mem.values()].some(v => /garmin-access|garmin-refresh/.test(v)), 'Garmin tokens are encrypted at rest');
     const tokenCall = log.find(x => x.url.includes('oauth/token'));
     assert.equal(tokenCall.body.code_verifier.length >= 43, true);
     // push: a run and a bike ride for this person, and one for a stranger
@@ -363,6 +364,7 @@ test('garmin: connect with PKCE, runs arrive by push and ping, disconnect revoke
     assert.equal(st.connected, true); assert.equal(st.feedback, false, 'Claude feedback is off until they turn it on');
     assert.deepEqual(st.runs.map(r => [r.id, r.km, r.hr || null]), [['p1', 6, 150], ['a1', 10, 155]]);
     assert.ok(!log.some(x => x.url.startsWith('https://evil.example')));
+    assert.equal(st.runs[0].dev, 'Forerunner 965', 'device model kept for Garmin attribution');
     assert.equal((await (await call('status?since=1765850000000', { headers: me })).json()).runs.length, 1);
     assert.equal((await (await call('settings', { method: 'POST', headers: me, body: '{"feedback":true}' })).json()).feedback, true);
     // disconnect: tells Garmin, deletes everything
@@ -373,6 +375,9 @@ test('garmin: connect with PKCE, runs arrive by push and ping, disconnect revoke
     const { url: url2 } = await (await call('start', { method: 'POST', headers: me })).json();
     await call(`callback?code=good-code&state=${new URL(url2).searchParams.get('state')}`);
     await push({ deregistrations: [{ userId: 'g-123' }] });
+    assert.equal((await (await call('status', { headers: me })).json()).connected, true, 'a forged deregistration (token still works) is ignored');
+    globalThis.__garminRevoked = true;
+    await push({ deregistrations: [{ userId: 'g-123' }] });
     assert.equal((await (await call('status', { headers: me })).json()).connected, false);
-  } finally { undo(); delete globalThis.__testGetStore; for (const k of ['SUPABASE_URL', 'SUPABASE_ANON_KEY', 'GARMIN_CLIENT_ID', 'GARMIN_CLIENT_SECRET']) delete process.env[k]; }
+  } finally { undo(); delete globalThis.__garminRevoked; delete globalThis.__testGetStore; for (const k of ['SUPABASE_URL', 'SUPABASE_ANON_KEY', 'GARMIN_CLIENT_ID', 'GARMIN_CLIENT_SECRET']) delete process.env[k]; }
 });
