@@ -169,13 +169,95 @@ function viaOptions() { // nearest canal/river stretches and parks to offer as "
 let greenNet = null, greenG = null;
 function useCity(p) { // switch parks, corridors and green data when the start is in another city
   const k = cityOf(p); if (!k || k === city) return k;
-  city = k; PARKS = CITIES[k].parks; CORRIDORS = CITIES[k].corridors; greenNet = null; greenG = null;
+  city = k; PARKS = CITIES[k].parks; CORRIDORS = CITIES[k].corridors; greenNet = null; greenG = null; winterNet = null; winterW = null;
   return k;
 }
 async function greenData() { // the city's towpaths, river paths and park laps, traced from OpenStreetMap
   if (!greenNet) greenNet = fetch(CITIES[city].data).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
     .then(g => (greenG = window.WaymarkPlanner.prepare(g))).catch(e => { greenNet = null; throw e; });
   return greenNet;
+}
+// ---------- after dark: lit streets, parks that shut at dusk (public/winter.js + data/winter.json) ----------
+let winterNet = null, winterW = null;
+async function winterData() {
+  if (!winterNet) winterNet = fetch(CITIES[city].winter).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+    .then(w => (winterW = WaymarkWinter.prepare(w))).catch(e => { winterNet = null; throw e; });
+  return winterNet;
+}
+const hhmm = d => d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+function renderDark() {
+  const p = state.start || CITIES[city].centre, now = new Date(), t = WaymarkWinter.sunTimes(now, p[0], p[1]);
+  if (!state.darkSet) state.dark = WaymarkWinter.isDark(now, p[0], p[1]);
+  $('#darkBtn').setAttribute('aria-pressed', String(!!state.dark));
+  const sun = t ? (now < t.sunset ? `Sunset ${hhmm(t.sunset)}` : now < new Date(t.sunrise.getTime() + 864e5) && now.getHours() >= 12 ? `Sunrise ${hhmm(new Date(t.sunrise.getTime() + 864e5))}` : `Sunrise ${hhmm(t.sunrise)}`) : '';
+  $('#sunTxt').textContent = state.dark ? `Lit streets, no dark parks or towpaths. ${sun}.` : sun ? `${sun}.` : '';
+}
+$('#darkBtn').onclick = () => { state.dark = !state.dark; state.darkSet = true; renderDark(); if (state.dark) winterData().catch(() => {}); };
+// Parks to steer round after dark: ones that shut at dusk, and big ones with no mapped lights.
+function darkAvoid() {
+  if (!state.dark || !greenG || !winterW || !state.start || !['loop', 'outback', 'oneway'].includes(state.shape)) return [];
+  const s = [state.start[1], state.start[0]], R = Math.max(3000, state.dist * 500) + 1500;
+  const keep = [s, ...state.vias.flatMap(v => v.pts.map(q => [q[1], q[0]]))];
+  const out = [];
+  greenG.parks.forEach((p, i) => {
+    const shut = winterW.parkHours[i] === 'dusk', lit = (winterW.parkLit || [])[i] || 0;
+    if (!(shut || (p.ha >= 4 && lit < 0.5)) || !p.ring || WaymarkWinter.hav(s, p.c) > R) return;
+    if (keep.some(q => WaymarkPlanner.inRing(q, p.ring))) return; // you can't avoid the park you start in, or a track you asked for
+    const step = Math.max(1, Math.ceil(p.ring.length / 24)), ring = p.ring.filter((_, k) => k % step === 0).map(q => [+q[0].toFixed(5), +q[1].toFixed(5)]);
+    if (ring.length < 3) return;
+    ring.push(ring[0]); out.push(ring);
+  });
+  return out.slice(0, 40);
+}
+// Share of the route on unlit park or towpath paths, and any park on it that shuts at dusk.
+function darkness(r) {
+  if (!greenG || !winterW || !r.pathCells) return null;
+  let n = 0, dark = 0, shut = null;
+  const G = greenG;
+  for (let i = 1; i < r.coords.length; i++) {
+    const a = r.coords[i - 1], b = r.coords[i], k = Math.max(1, Math.round(hav(a, b) / 40));
+    for (let j = 0; j < k; j++) {
+      const t = (j + .5) / k, p = [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])];
+      n++;
+      if (!r.pathCells.has(pathCell(p))) continue; // streets and pavements: lit in UK towns
+      const cx = Math.floor(p[0] / G.CELL), cy = Math.floor(p[1] / G.CELL); let water = false;
+      for (let dx = -1; dx <= 1 && !water; dx++) for (let dy = -1; dy <= 1 && !water; dy++) if (G.grid.has((cx + dx) + ',' + (cy + dy))) water = true;
+      const pi = G.parks.findIndex(pk => pk.ring && Math.abs(pk.c[1] - p[1]) < 0.03 && Math.abs(pk.c[0] - p[0]) < 0.05 && WaymarkPlanner.inRing(p, pk.ring));
+      if (pi >= 0 && winterW.parkHours[pi] === 'dusk') shut = shut || G.parks[pi].name;
+      if ((water || pi >= 0) && !WaymarkWinter.litAt(winterW, p[0], p[1])) dark++;
+    }
+  }
+  return { dark: n ? dark / n : 0, shut };
+}
+const pathCell = p => Math.round(p[1] / 0.0003) + ',' + Math.round(p[0] / 0.00045);
+function spineLitOK(plan) { // spine-first plans after dark only along stretches with mapped lights
+  return plan.legs.every(l => l.spine ? (winterW.spineLit[l.spine.id] || 0) >= 0.6 : l.park ? (winterW.parkLit[greenG.parks.indexOf(l.park)] || 0) >= 0.5 && winterW.parkHours[greenG.parks.indexOf(l.park)] !== 'dusk' : true);
+}
+
+// ---------- tracks and hills near the start ----------
+async function renderNearby() {
+  const box = $('#near');
+  if (!state.start || !cityOf(state.start)) { box.hidden = true; return; }
+  let W; try { W = await winterData(); } catch (e) { box.hidden = true; return; }
+  const nb = WaymarkWinter.nearby(W, [state.start[1], state.start[0]]);
+  box.hidden = !nb.tracks.length && !nb.hills.length;
+  $('#nearSum').textContent = [nb.tracks.length && `${nb.tracks.length} track${nb.tracks.length > 1 ? 's' : ''}`, nb.hills.length && `${nb.hills.length} hill${nb.hills.length > 1 ? 's' : ''}`].filter(Boolean).join(', ');
+  const km = m => m < 1000 ? `${Math.round(m / 50) * 50} m away` : `${(m / 1000).toFixed(1)} km away`;
+  const hills = nb.hills.map((h, i) => `<button type="button" class="nearitem" data-h="${i}"><span><b>${esc(h.name)}</b><small>${h.m} m up at ${h.grade}%, ${h.climb} m climb · ${km(h.away)}</small></span><span class="ngo">Add to route</span></button>`).join('');
+  const tracks = nb.tracks.map((t, i) => `<button type="button" class="nearitem" data-t="${i}"><span><b>${esc(t.name)}</b><small>${km(t.away)}${t.fee ? ' · may charge' : ''}${state.dark ? ' · check it’s open' : ''}</small></span><span class="ngo">Run there</span></button>`).join('');
+  const hillFirst = state.type === 'hills';
+  const H = hills ? `<p class="nearh">Hills for reps</p>${hills}` : '', T = tracks ? `<p class="nearh">Running tracks</p>${tracks}` : '';
+  $('#nearList').innerHTML = (hillFirst ? H + T : T + H) + '<p class="sub">Hills are worked out from height data, so check them on the map.</p>';
+  if (hillFirst && hills) box.open = true;
+  $('#nearList').querySelectorAll('[data-h]').forEach(b => b.onclick = () => {
+    const h = nb.hills[+b.dataset.h]; window.waymarkHit && waymarkHit('near_hill');
+    if (!state.start) return;
+    addVia({ name: h.name + ' (hill)', pts: [[h.a[1], h.a[0]], [h.b[1], h.b[0]]], len: h.m, credit: h.m, kind: 'stretch' });
+  });
+  $('#nearList').querySelectorAll('[data-t]').forEach(b => b.onclick = () => {
+    const t = nb.tracks[+b.dataset.t]; window.waymarkHit && waymarkHit('near_track');
+    addVia({ name: t.name, pts: [[t.c[1], t.c[0]]], len: 0, credit: 0, kind: 'point' });
+  });
 }
 async function spineCandidate(plan, origin) {
   const o = origin || [state.start[1], state.start[0]];
@@ -331,7 +413,7 @@ const ors = (path, body) => api('/ors', { method: 'POST', body: JSON.stringify({
 function octagon(c, r) { const ring = []; for (let k = 0; k <= 8; k++) { const q = destPoint(c[1], c[0], k * 45, r); ring.push([+q[0].toFixed(6), +q[1].toFixed(6)]); } return ring; }
 function baseBody(coords, extra) {
   const options = { avoid_features: ['ferries', 'fords', 'steps'] };
-  const polys = state.avoid.flatMap(a => a.polys);
+  const polys = state.avoid.flatMap(a => a.polys).concat(darkAvoid());
   if (polys.length) options.avoid_polygons = { type: 'MultiPolygon', coordinates: polys.map(ring => [ring]) };
   return Object.assign({
     coordinates: coords, elevation: true, instructions: true, instructions_format: 'text',
@@ -359,8 +441,14 @@ function toRoute(f, outback) {
     if (!nm || nm === '-' || !st.way_points || st.distance < 40) continue;
     roads.push({ name: nm, dist: st.distance * (outback ? 2 : 1), pts: f.geometry.coordinates.slice(st.way_points[0], st.way_points[1] + 1).map(c => [c[0], c[1]]) });
   }
+  // where the route is on paths, cycleways and footways (not roads), for the after-dark check
+  const pathCells = new Set(), gc = f.geometry.coordinates, wt = (p.extras && p.extras.waytype && p.extras.waytype.values) || [];
+  for (const [i0, i1, v] of wt) if ([4, 5, 6, 7].includes(v)) for (let i = i0 + 1; i <= i1 && i < gc.length; i++) {
+    const a = gc[i - 1], b = gc[i], k = Math.max(1, Math.round(hav(a, b) / 15));
+    for (let j = 0; j <= k; j++) pathCells.add(pathCell([a[0] + j / k * (b[0] - a[0]), a[1] + j / k * (b[1] - a[1])]));
+  }
   return {
-    coords, distance, ascent, descent, turns, roads,
+    coords, distance, ascent, descent, turns, roads, pathCells,
     main: sum('waytype', [1]),                  // state / main roads
     off: sum('waytype', [4, 6, 7]),             // paths, cycleways, footways (parks, towpaths)
     rough: sum('surface', [10, 11, 12, 15, 16, 17]), // gravel, dirt, ground, sand, woodchips, grass
@@ -747,7 +835,11 @@ function score(r, target) {
   }
   if (r.park && r.park.traced === false) r.penalty += 15;
   if (r.meet) r.penalty += 150 * Math.abs(r.meet.you - r.meet.friend) / target + 60 * Math.max(r.meet.you, r.meet.friend) / target; // fair, and not far for either
-  r.penalty -= GREEN_W[state.greenPref] * r.green;
+  if (state.dark) {
+    const d = darkness(r);
+    if (d) { r.darkShare = d.dark; r.shut = d.shut; r.penalty += 160 * d.dark + (d.shut ? 300 : 0); }
+    r.penalty -= 0.5 * w.main * r.main; // busy, lit main roads are fine after dark
+  } else r.penalty -= GREEN_W[state.greenPref] * r.green;
   r.zig = zigzags(r.coords);
   r.penalty += 3 * (r.nat ? 4 * r.nat.sharpPerKm : turnsKm); // fewer turns reads as a more natural route (geometric turns when known: router steps count every path junction)
   if (wkOn()) { r.wk = effortStats(r, state.workout); r.penalty += 8 * r.wk.climbKm + 6 * r.wk.turnsKm; }
@@ -759,7 +851,8 @@ function score(r, target) {
   if (r.meet) { const d = Math.abs(r.meet.you - r.meet.friend); why.push(d < 400 ? 'about the same distance for you both to get there' : `${fmtKm(d)} km further for ${r.meet.you > r.meet.friend ? 'you' : 'your friend'} to get there`); }
   const sim = similarTo(r); if (sim) why.push(`like your “${sim.name}” (${pct(sim.share)} shared)`);
   if (r.plan) why.push(r.plan.text); else if (r.via && r.via.length) why.push('via ' + r.via.join(', '));
-  if (r.green >= 0.2) why.push(`${pct(r.green)} in parks or by water`);
+  if (state.dark && r.darkShare != null) { why.push(r.darkShare < 0.03 ? '☾ lit streets all the way' : `☾ ${pct(1 - r.darkShare)} on lit streets or paths`); if (r.shut) why.push(`goes through ${r.shut}, which shuts at dusk`); }
+  else if (r.green >= 0.2) why.push(`${pct(r.green)} in parks or by water`);
   if (r.off >= 0.25 && r.green < 0.2) why.push(`${pct(r.off)} on footpaths`);
   if (state.type === 'hills') why.push(`${Math.round(r.ascent)} m of climbing`);
   else if (climb < 3) why.push('very flat'); else if (climb > 8) why.push('hilly for ' + CITIES[city].name);
@@ -816,6 +909,7 @@ function setStart(p, label) {
   state.start = p; store.set('start', p);
   $('#startTxt').textContent = `Start: ${label} (${p[0].toFixed(4)}, ${p[1].toFixed(4)})`;
   drawMarkers(); if (map) map.setView(p, Math.max(map.getZoom(), 14));
+  renderDark(); renderNearby();
 }
 const ll0 = c => [c[1], c[0]];
 function drawRoutes() {
@@ -856,7 +950,7 @@ function renderSeg(el, opts, cur, onPick) {
   el.innerHTML = Object.entries(opts).map(([k, v]) => `<button type="button" data-k="${k}" aria-pressed="${k === cur}">${esc(typeof v === 'string' ? v : v.name)}</button>`).join('');
   el.querySelectorAll('button').forEach(b => b.onclick = () => onPick(b.dataset.k));
 }
-function renderTypes() { renderSeg($('#types'), TYPES, state.type, k => { state.type = k; store.set('type', k); renderTypes(); }); $('#typeDesc').textContent = TYPES[state.type].desc; }
+function renderTypes() { renderSeg($('#types'), TYPES, state.type, k => { state.type = k; store.set('type', k); renderTypes(); if (k === 'hills') renderNearby(); }); $('#typeDesc').textContent = TYPES[state.type].desc; }
 function renderGreens() { renderSeg($('#greens'), GREEN_LBL, state.greenPref, k => { state.greenPref = k; store.set('green', k); renderGreens(); }); }
 function renderShapes() {
   renderSeg($('#shapes'), SHAPES, state.shape, k => { state.shape = k; store.set('shape', k); renderShapes(); });
@@ -1319,7 +1413,7 @@ async function go(adjusting) {
   if (isBusy()) return false;
   if (!state.start) { setStatus('Set a start point first.', true); return false; }
   runCtl = new AbortController(); setBusy(true, adjusting);
-  if (!adjusting) { state.tweak = { climb: 0, green: 0, simple: 0 }; window.waymarkHit && waymarkHit('search'); }
+  if (!adjusting) { state.tweak = { climb: 0, green: 0, simple: 0 }; window.waymarkHit && waymarkHit('search'); if (state.dark && window.waymarkHit) waymarkHit('dark_search'); }
   const target = state.dist * 1000;
   try {
     let routes;
@@ -1328,7 +1422,8 @@ async function go(adjusting) {
       const radius = long ? Math.min(9000, target * 0.35) : Math.min(3000, Math.max(1500, target * 0.25));
       setStatus('Finding parks near your start…');
       await greenData().catch(() => {}); // traced park laps, if available
-      let parks = anchorParks(state.start, radius, long).slice(0, 4), outlines = [];
+      if (state.dark) await winterData().catch(() => {});
+      let parks = anchorParks(state.start, radius, long).filter(p => !state.dark || !winterW || !greenG || winterW.parkHours[greenG.parks.findIndex(g => g.name === p.name)] !== 'dusk').slice(0, 4), outlines = [];
       if (!parks.length) { parks = (await findParks(state.start[0], state.start[1], radius)).slice(0, 4).map(x => ({ ...x, r: x.size / 2 })); }
       for (const p of parks) { // one at a time: the outline service allows one request per second
         checkAbort();
@@ -1368,11 +1463,15 @@ async function go(adjusting) {
       // Loops start from London's green spines: towpaths, river paths, old railway walks and park laps.
       let spines = [];
       if (state.shape === 'loop' && !state.vias.length) {
-        try { spines = WaymarkPlanner.plan(await greenData(), [state.start[1], state.start[0]], target, { max: state.greenPref === 'low' ? 3 : 5 }); }
+        try {
+          spines = WaymarkPlanner.plan(await greenData(), [state.start[1], state.start[0]], target, { max: state.dark ? 12 : state.greenPref === 'low' ? 3 : 5 });
+          if (state.dark) { await winterData().catch(() => {}); spines = winterW ? spines.filter(spineLitOK).slice(0, 3) : []; }
+        }
         catch (e) { spines = []; } // no green data: fall back to the older planners below
         checkAbort();
       }
-      const plans = state.shape === 'loop' && spines.length < 3 ? anchorPlans(state.start, target, state.vias.length ? 5 : state.greenPref === 'low' ? 2 : 4, state.vias) : [];
+      if (state.dark) { await greenData().catch(() => {}); await winterData().catch(() => {}); }
+      const plans = state.shape === 'loop' && spines.length < 3 && !state.dark ? anchorPlans(state.start, target, state.vias.length ? 5 : state.greenPref === 'low' ? 2 : 4, state.vias) : [];
       // random round trips are a last resort: they're the back-street staircases
       const nRand = state.vias.length ? 0 : spines.length >= 3 ? (state.greenPref === 'low' ? 2 : 1) : plans.length ? (state.greenPref === 'high' ? 3 : 4) : CANDIDATES;
       setStatus(spines.length ? `Building ${spines.length} routes along ${[...new Set(spines.flatMap(p => p.names))].slice(0, 3).join(', ')}…`
@@ -1541,7 +1640,7 @@ try {
     history.replaceState(null, '', location.pathname);
   }
 } catch (e) { history.replaceState(null, '', location.pathname); }
-setDist(state.dist); renderWorkout(); renderTypes(); renderGreens(); renderShapes(); renderViews(); renderResults();
+setDist(state.dist); renderWorkout(); renderTypes(); renderGreens(); renderShapes(); renderViews(); renderResults(); renderDark(); renderNearby();
 if (state.start) $('#startTxt').textContent = `Start: saved point (${state.start[0].toFixed(4)}, ${state.start[1].toFixed(4)})`;
 initMap();
 if (state.results.length) drawRoutes();

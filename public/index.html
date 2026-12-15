@@ -106,6 +106,12 @@ textarea{flex:1;min-height:56px;padding:10px 12px;border:1px solid var(--line);b
 html,body{overscroll-behavior-y:none}
 .leaflet-control-attribution{font-size:11px!important}
 .panel{padding-bottom:calc(40px + env(safe-area-inset-bottom))}
+.darkrow{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:10px}.darkrow .sub{margin:0}
+#darkBtn{border-radius:99px;padding:8px 14px;font-weight:600}#darkBtn[aria-pressed=true]{background:#0f1a2b;border-color:#0f1a2b;color:#ffd166}
+#near{margin-top:10px;border:1px solid var(--line);border-radius:12px;padding:10px 12px}#near summary{cursor:pointer;font-weight:600}
+.nearh{font-size:13px;font-weight:700;color:var(--sub);text-transform:uppercase;letter-spacing:.06em;margin:12px 0 6px}
+.nearitem{display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;text-align:left;margin-top:6px;padding:10px 12px;border-radius:10px}
+.nearitem small{display:block;color:var(--sub);font-size:13px;font-weight:400}.nearitem b{font-weight:600}.nearitem .ngo{flex:none;font-size:13px;font-weight:700;color:var(--run)}
 .plancard{display:grid;grid-template-columns:1fr auto;gap:4px 16px;align-items:end;margin-top:14px;padding:18px 18px 16px;border-radius:16px;color:#fff;text-decoration:none;background:radial-gradient(120% 140% at 100% 0%,#2f80ed 0%,#1c56ad 45%,#163d7a 100%);box-shadow:0 10px 28px rgba(22,61,122,.35);transition:transform .15s,box-shadow .15s}
 .plancard:hover{transform:translateY(-2px);box-shadow:0 14px 32px rgba(22,61,122,.45)}
 .pc-eye{grid-column:1/-1;font:600 12px/1.2 Barlow,sans-serif;letter-spacing:.12em;text-transform:uppercase;opacity:.85}
@@ -169,12 +175,17 @@ html,body{overscroll-behavior-y:none}
       <form id="searchForm" class="row"><input type="text" id="q" placeholder="Postcode, street or place"><button class="primary">Find</button></form>
       <div class="row" style="margin-top:8px"><button id="locate">Use my location</button></div>
       <p class="sub" id="startTxt">No start set yet. Search, use your location or tap the map.</p>
+      <details id="near" hidden>
+        <summary>Tracks and hills near you <span class="sub" id="nearSum" style="margin:0;font-weight:400"></span></summary>
+        <div id="nearList"></div>
+      </details>
     </section>
 
     <section>
       <label class="h">Run type</label>
       <div class="seg" id="types"></div>
       <p class="sub" id="typeDesc"></p>
+      <div class="darkrow"><button type="button" id="darkBtn" aria-pressed="false"><span aria-hidden="true">☾</span> After dark</button><span class="sub" id="sunTxt"></span></div>
     </section>
 
     <section>
@@ -297,7 +308,7 @@ html,body{overscroll-behavior-y:none}
         <li>Use "Send to Device" and sync your watch. The course appears under Navigation, then Courses.</li>
       </ol>
     </details>
-    <p class="sub" style="margin-top:18px">Routing, elevation and search by openrouteservice.org. Postcodes by postcodes.io. Map data and green paths © OpenStreetMap contributors (ODbL), via Overture Maps. <a href="/privacy.html">Privacy</a></p>
+    <p class="sub" style="margin-top:18px">Routing, elevation and search by openrouteservice.org. Postcodes by postcodes.io. Map data, green paths, lamps and tracks © OpenStreetMap contributors (ODbL), via Overture Maps. Hill heights from AWS Terrain Tiles. <a href="/privacy.html">Privacy</a></p>
   </main>
 </div>
 
@@ -308,6 +319,7 @@ html,body{overscroll-behavior-y:none}
 <script src="/cities.js"></script>
 <script src="/fitness.js"></script>
 <script src="/routes.js"></script>
+<script src="/winter.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

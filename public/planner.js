@@ -286,5 +286,5 @@
     }
     return p.names.join(', ');
   }
-  root.WaymarkPlanner = { describe, dropFailedPin, prepare, plan, waypoints, trimSpurs, metrics, naturalPenalty, isNatural, nearest, hav };
+  root.WaymarkPlanner = { inRing, describe, dropFailedPin, prepare, plan, waypoints, trimSpurs, metrics, naturalPenalty, isNatural, nearest, hav };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
