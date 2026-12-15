@@ -236,6 +236,12 @@ main{width:100%;max-width:1184px;margin:0 auto;padding:24px 32px 48px;gap:16px}
         <p class="lbl">The session</p>
         <ul class="steps" id="stepList"></ul>
       </div>
+      <div class="card" id="sGarmin" hidden>
+        <p class="lbl">On your watch</p>
+        <p class="sub" style="margin:0 0 10px">Puts this session on your Garmin calendar with its steps and pace targets. It reaches your watch at the next sync.</p>
+        <button type="button" class="big" id="toGarmin">Send to my Garmin</button>
+        <p class="status" id="gmSendStatus" role="status"></p>
+      </div>
       <div class="card" id="sRoute">
         <p class="lbl">Route</p>
         <p class="sub" style="margin:0 0 10px" id="routeWhy"></p>

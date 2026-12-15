@@ -1129,7 +1129,7 @@ function renderResults() {
       <div><span class="key"><b style="background:#2e9e6a"></b>Paths & parks</span><span class="key"><b style="background:#a7b3c4"></b>Streets</span><span class="key"><b style="background:#d64550"></b>Main roads</span></div>`}
       ${r.workout && r.workout.on ? `<p class="wk">${wkText(r.workout)}</p>` : ''}
       <p class="why">${esc((r.why || []).join(' · ') || 'Balanced route')}</p>
-      <div class="acts"><button type="button" class="primary" data-gpx="${i}">${r.legs ? 'Your GPX' : 'Download GPX'}</button>${r.legs ? `<button type="button" data-fgpx="${i}">Friend's GPX</button>` : ''}<button type="button" data-share="${i}">Share</button>${favView
+      <div class="acts"><button type="button" class="primary" data-gpx="${i}">${r.legs ? 'Your GPX' : 'Download GPX'}</button>${r.legs ? `<button type="button" data-fgpx="${i}">Friend's GPX</button>` : ''}<button type="button" data-share="${i}">Share</button>${garminReady() ? `<button type="button" data-gcourse="${i}">To my Garmin</button>` : ''}${favView
         ? `<button type="button" data-fav="${i}">Delete</button>`
         : `<button type="button" data-fav="${i}" class="${saved ? 'btn-on' : ''}" aria-pressed="${saved}">${saved ? '★ Saved' : '☆ Save'}</button>`}</div>
     </div>`;
@@ -1140,6 +1140,7 @@ function renderResults() {
   R0.querySelectorAll('[data-fgpx]').forEach(b => b.onclick = () => gpx(+b.dataset.fgpx, 'friend'));
   R0.querySelectorAll('[data-fav]').forEach(b => b.onclick = () => toggleFav(+b.dataset.fav));
   R0.querySelectorAll('[data-share]').forEach(b => b.onclick = () => shareRoute(+b.dataset.share));
+  R0.querySelectorAll('[data-gcourse]').forEach(b => b.onclick = () => sendCourse(+b.dataset.gcourse, b));
   R0.querySelectorAll('[data-name]').forEach(inp => inp.onchange = () => { const f = L0[+inp.dataset.name]; if (f && f.mine) { WaymarkRoutes.rename(f.id, inp.value.trim() || f.name); mineChanged(); return; } state.favs[+inp.dataset.name].name = inp.value.trim() || routeName(state.favs[+inp.dataset.name]); saveFavs(); });
   $('#profileWrap').hidden = false;
   drawProfile(); renderAdjust();
@@ -1166,6 +1167,26 @@ function drawProfile() {
   $('#profTxt').textContent = `${Math.round(r.ascent)} m up · ${Math.round(r.descent)} m down`;
 }
 const profRO = new ResizeObserver(drawProfile); profRO.observe(prof);
+
+// ---------- send a route to Garmin Connect as a course (Courses API), to follow on the watch ----------
+const garminReady = () => !!(store.get('garminOn', false) && window.WaymarkAccount && window.WaymarkAccount.current());
+async function sendCourse(i, btn) {
+  const r0 = list()[i]; if (!r0) return;
+  const r = r0.legs && r0.meet && r0.meet.where ? { ...r0, coords: r0.legs.you.concat(r0.legs.together.slice(1)) } : r0;
+  const t = await window.WaymarkAccount.token(); if (!t) { setStatus('Sign in first, then try again.', true); return; }
+  btn.disabled = true; btn.textContent = 'Sending…';
+  try {
+    const res = await fetch('/api/garmin/course', { method: 'POST', headers: { Authorization: 'Bearer ' + t, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: r0.name || routeName(r0), description: 'From Waymark Run Club', km: r.distance / 1000, ascent: r.ascent, descent: r.descent,
+        coords: r.coords.map(c => [+(+c[0]).toFixed(6), +(+c[1]).toFixed(6), c[2] != null ? +(+c[2]).toFixed(1) : null]) }) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) throw new Error(data.error || 'Garmin didn’t take it (' + res.status + ').');
+    btn.textContent = 'Sent ✓';
+    setStatus('Sent to Garmin Connect ✓ Sync your watch, then find it under Navigation › Courses.');
+    window.waymarkHit && waymarkHit('garmin_course');
+  } catch (e) { btn.textContent = 'To my Garmin'; setStatus(e.message, true); }
+  btn.disabled = false;
+}
 
 // downloads
 function download(text, filename, mime) {

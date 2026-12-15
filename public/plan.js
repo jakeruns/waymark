@@ -269,6 +269,8 @@ function renderSession(date) {
     $('#stepList').innerHTML = steps.map(s => `<li class="${s[2]}"><span>${esc(s[0])}</span><b>${esc(s[1])}</b></li>`).join('');
   }
   $('#sRoute').hidden = $('#sAfter').hidden = d.type === 'rest';
+  $('#sGarmin').hidden = d.type === 'rest' || !store.get('garminOn', false) || date < todayIso();
+  setStatus('#gmSendStatus', store.get('garminSent', {})[date] ? 'Sent to Garmin ✓ Send again to replace it.' : '');
   $('#routeWhy').textContent = ROUTE_WHY[d.type] || '';
   $('#findRoute').textContent = `Find a route (${Math.max(5, Math.round(d.km * 10) / 10)} km)`;
   renderDone();
@@ -358,6 +360,23 @@ $('#fbBtn').onclick = async () => {
     store.set('planDone', done); setStatus('#sStatus', ''); renderFeedback();
   } catch (err) { setStatus('#sStatus', err.message, true); }
   $('#fbBtn').disabled = false;
+};
+$('#toGarmin').onclick = async () => {
+  if (!curSession) return;
+  const { date, d } = curSession, pc = plan.pc, b = $('#toGarmin');
+  const h = await authed(); if (!h) { setStatus('#gmSendStatus', 'Sign in first.', true); return; }
+  const pace = d.workout ? pc[d.workout.pace] : { recovery: pc.recovery, easy: pc.easy, long: pc.long, hills: pc.easy, race: pc.race || pc.thr, tempo: pc.thr, intervals: pc.k10 }[d.type] || pc.easy;
+  b.disabled = true; setStatus('#gmSendStatus', 'Sending…');
+  try {
+    const res = await fetch('/api/garmin/workout', { method: 'POST', headers: h, body: JSON.stringify({ date, title: d.title, detail: d.detail, km: d.km, type: d.type,
+      workout: d.workout || null, effort: d.workout ? P.EFFORTS[d.workout.pace] + ' pace' : '', pace: { easy: d.workout ? pc.easy : pace, fx: pace } }) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) throw new Error(data.error || 'Garmin didn’t take it (' + res.status + ').');
+    const sent = store.get('garminSent', {}); sent[date] = 1; store.set('garminSent', sent);
+    setStatus('#gmSendStatus', `Sent ✓ It's on your Garmin calendar for ${niceDate(date)}. Sync your watch and find it under Training › Workouts, or it shows up on the day.`);
+    window.waymarkHit && waymarkHit('garmin_workout');
+  } catch (e) { setStatus('#gmSendStatus', e.message, true); }
+  b.disabled = false;
 };
 $('#findRoute').onclick = () => { if (curSession) location.href = P.sessionLink(curSession.d); };
 $('#markDone').onclick = () => {
@@ -628,6 +647,7 @@ async function garminPull(say) {
   if (!data) return;
   if (!data.connected && gm.connected === false && (runs.some(fromGarmin) || Object.values(done).some(fromGarmin))) purgeGarmin(); // disconnected in Garmin Connect
   gm = { on: !!data.on, connected: !!data.connected, feedback: !!data.feedback, since: data.since, diag: data.diag, perms: data.perms };
+  store.set('garminOn', gm.connected);
   renderGarmin();
   let asked = false;
   if (data.connected && !store.get('garminBackfill', false)) { // runs from before connecting: ask once on each device
@@ -648,7 +668,7 @@ async function garminPull(say) {
 function purgeGarmin() {
   runs = runs.filter(r => !fromGarmin(r)); saveRuns();
   for (const [date, e] of Object.entries(done)) if (fromGarmin(e)) { const s = sessionAt(date); done[date] = { km: s ? s.d.km : e.km, how: 'manual' }; }
-  store.set('planDone', done); store.set('garminSince', 0);
+  store.set('planDone', done); store.set('garminSince', 0); store.set('garminOn', false); store.set('garminSent', {});
   if (A && A.current()) A.push().catch(() => {});
 }
 function renderGarmin() {

@@ -394,3 +394,23 @@ test('links: plans a low-turn street link and returns steering pins', async () =
   assert.equal(j.links[2], null, 'too far apart');
   assert.equal((await links(new Request('https://waymark.test/api/links'))).status, 405);
 });
+
+test('garmin: plan sessions become Training API workouts, routes become courses', async () => {
+  const { toWorkout, toCourse } = await import('../netlify/functions/garmin.mjs');
+  const w = toWorkout({ title: '5 × 1 km at 10K pace', detail: 'd', km: 9.6, type: 'intervals', effort: '10K pace',
+    workout: { warm: '2', reps: 5, rep: 1, rec: 0.4, cool: 2 }, pace: { easy: 330, fx: 255 } });
+  const st = w.segments[0].steps;
+  assert.deepEqual(st.map(s => s.intensity || s.type), ['WARMUP', 'WorkoutRepeatStep', 'COOLDOWN']);
+  assert.equal(st[1].repeatValue, 5); assert.equal(st[1].steps.length, 2);
+  assert.equal(w.estimatedDistanceInMeters, 10600); // numbers, not strings joined
+  const eff = st[1].steps[0];
+  assert.ok(eff.targetValueLow < eff.targetValueHigh && Math.abs(1000 / eff.targetValueLow - 260) < 1);
+  assert.deepEqual([...st, ...st[1].steps].map(s => s.stepOrder).sort((a, b) => a - b), [1, 2, 3, 4, 5]);
+  const easy = toWorkout({ title: 'Easy 6 km', km: 6, type: 'easy', pace: { easy: 340 } }).segments[0].steps;
+  assert.equal(easy.length, 1); assert.equal(easy[0].durationValue, 6000);
+  const line = Array.from({ length: 500 }, (_, i) => [-0.1 + i * 0.0001, 51.5, i % 2 ? null : 20]);
+  const c = toCourse({ name: 'Canal loop', km: 3.5, coords: line });
+  assert.ok(c.geoPoints.length > 20 && c.geoPoints.length < 500);
+  assert.deepEqual(c.geoPoints[c.geoPoints.length - 1], { latitude: 51.5, longitude: -0.0501 });
+  assert.throws(() => toCourse({ coords: [] }));
+});

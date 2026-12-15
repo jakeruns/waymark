@@ -5,6 +5,8 @@
 //   POST /api/garmin/settings    signed in: { feedback: true|false }
 //   POST /api/garmin/backfill    signed in: Garmin resends the last 30 days of activities
 //   POST /api/garmin/disconnect  signed in: revokes consent at Garmin and deletes everything we hold
+//   POST /api/garmin/workout     signed in: a plan session -> a structured workout on the person's Garmin calendar (Training API)
+//   POST /api/garmin/course      signed in: a route -> a course in Garmin Connect, ready to sync to the watch (Courses API)
 //   POST /api/garmin/push        Garmin's webhook: activities (push or ping), deregistrations, permission changes
 // Needs GARMIN_CLIENT_ID and GARMIN_CLIENT_SECRET in Netlify. Garmin data is kept only for this person, never
 // used to train any AI model, and is deleted when they disconnect (in Waymark or in Garmin Connect).
@@ -14,6 +16,9 @@ import { json, getUser, accountsOn, readJSON } from '../lib/common.mjs';
 const AUTH_URL = 'https://connect.garmin.com/oauth2Confirm';
 const TOKEN_URL = 'https://connectapi.garmin.com/di-oauth2-service/oauth/token';
 const API = 'https://apis.garmin.com/wellness-api/rest';
+const TRAINING = 'https://apis.garmin.com/workoutportal/workout/v2';
+const SCHEDULE = 'https://apis.garmin.com/training-api/schedule/';
+const COURSES = 'https://apis.garmin.com/training-api/courses/v1/course';
 const RUN = /RUN|TRAIL|TREADMILL|TRACK/i;
 const MAX_RUNS = 400;
 
@@ -71,6 +76,57 @@ export function toRun(a) {
   const hr = Math.round(a.averageHeartRateInBeatsPerMinute), mx = Math.round(a.maxHeartRateInBeatsPerMinute);
   if (hr >= 60 && hr <= 230) r.hr = hr; if (mx >= 60 && mx <= 230 && mx >= (r.hr || 0)) r.mx = mx;
   return r;
+}
+// ---------- sending to the watch ----------
+const clampN = (v, lo, hi) => Math.min(hi, Math.max(lo, Number(v)));
+const txt = (v, n) => String(v || '').replace(/[\u0000-\u001f<>]/g, ' ').trim().slice(0, n);
+const speed = secPerKm => +(1000 / secPerKm).toFixed(3); // Garmin pace targets are speeds in metres per second
+// A plan session (as the app shows it) -> a Garmin Training API workout. Pace bands: efforts ±5 s/km,
+// easy running from 15 s/km quicker to 30 s/km slower than easy pace.
+export function toWorkout(s) {
+  const easy = clampN(s.pace && s.pace.easy, 180, 720), fx = clampN((s.pace && s.pace.fx) || easy, 150, 720);
+  if (!Number.isFinite(easy) || !Number.isFinite(fx)) throw new Error('Missing paces.');
+  const steps = []; let order = 0;
+  const step = (intensity, km, pace, slow, quick, description) => ({ type: 'WorkoutStep', stepOrder: ++order, intensity, description,
+    durationType: 'DISTANCE', durationValue: Math.round(clampN(km, 0.1, 60) * 1000), targetType: 'PACE',
+    targetValueLow: speed(pace + slow), targetValueHigh: speed(Math.max(120, pace - quick)) });
+  const w0 = s.workout, w = w0 && typeof w0 === 'object' ? { warm: +w0.warm || 0, reps: +w0.reps || 0, rep: +w0.rep || 0, rec: +w0.rec || 0, cool: +w0.cool || 0 } : null;
+  if (w && w.reps >= 1 && w.rep > 0) {
+    if (w.warm > 0) steps.push(step('WARMUP', w.warm, easy, 30, 15, 'Easy warm-up'));
+    const reps = Math.round(clampN(w.reps, 1, 20));
+    if (reps === 1) steps.push(step('INTERVAL', w.rep, fx, 5, 5, txt(s.effort, 40) || 'Effort'));
+    else {
+      const rep = { type: 'WorkoutRepeatStep', stepOrder: ++order, repeatType: 'REPEAT_UNTIL_STEPS_CMPLT', repeatValue: reps, skipLastRestStep: true, steps: [] };
+      rep.steps.push(step('INTERVAL', w.rep, fx, 5, 5, txt(s.effort, 40) || 'Effort'));
+      if (w.rec > 0) rep.steps.push(step('RECOVERY', w.rec, easy, 60, 0, 'Easy jog'));
+      steps.push(rep);
+    }
+    if (w.cool > 0) steps.push(step('COOLDOWN', w.cool, easy, 30, 15, 'Easy cool-down'));
+  } else steps.push(step('ACTIVE', s.km, easy, s.type === 'recovery' ? 60 : 30, s.type === 'recovery' ? 0 : 15, txt(s.title, 60)));
+  const km = w && w.reps ? w.warm + w.reps * w.rep + Math.max(0, w.reps - 1) * w.rec + w.cool : clampN(s.km, 0.1, 60);
+  return { workoutName: txt(s.title, 50) || 'Waymark run', description: txt(s.detail, 500), sport: 'RUNNING',
+    estimatedDistanceInMeters: Math.round(km * 1000), workoutProvider: 'Waymark Run Club', workoutSourceId: 'Waymark Run Club',
+    isSessionTransitionEnabled: false, segments: [{ segmentOrder: 1, sport: 'RUNNING', steps }] };
+}
+// A route (lng,lat[,ele] coordinates) -> a Garmin course. Points thinned to one every ~15 m, at most 2,000.
+export function toCourse(r) {
+  const pts = (Array.isArray(r.coords) ? r.coords : []).filter(c => Array.isArray(c) && Math.abs(c[1]) <= 90 && Math.abs(c[0]) <= 180);
+  if (pts.length < 2) throw new Error('No route to send.');
+  const out = []; let last = null;
+  const m = (a, b) => { const k = Math.PI / 180, x = (b[0] - a[0]) * k * Math.cos((a[1] + b[1]) / 2 * k), y = (b[1] - a[1]) * k; return Math.hypot(x, y) * 6371000; };
+  for (const c of pts) if (!last || m(last, c) >= 15) { out.push(c); last = c; }
+  if (out[out.length - 1] !== pts[pts.length - 1]) out.push(pts[pts.length - 1]);
+  const step = Math.ceil(out.length / 2000), geo = out.filter((_, i) => i % step === 0 || i === out.length - 1);
+  return { courseName: txt(r.name, 50) || 'Waymark route', description: txt(r.description, 500), distance: Math.round(clampN(r.km, 0.1, 200) * 1000),
+    elevationGain: Math.round(clampN(r.ascent || 0, 0, 10000)), elevationLoss: Math.round(clampN(r.descent || 0, 0, 10000)),
+    activityType: 'RUNNING', coordinateSystem: 'WGS84',
+    geoPoints: geo.map(c => ({ latitude: +(+c[1]).toFixed(6), longitude: +(+c[0]).toFixed(6), ...(Number.isFinite(+c[2]) && c[2] != null ? { elevation: +(+c[2]).toFixed(1) } : {}) })) };
+}
+async function garminSend(token, url, body, method = 'POST') {
+  const res = await fetch(url, { method, headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+  const text = await res.text().catch(() => '');
+  if (!res.ok) { const e = new Error(`Garmin said no (${res.status}${text ? ' ' + text.slice(0, 200) : ''})`); e.status = res.status; throw e; }
+  try { return text ? JSON.parse(text) : {}; } catch { return { raw: text.slice(0, 50) }; }
 }
 async function addRuns(S, uid, list) {
   const key = 'runs/' + uid, have = (await S.get(key, { type: 'json' })) || [];
@@ -204,6 +260,32 @@ export default async (req) => {
   if (action === 'backfill') {
     if (!link) return json({ error: 'Garmin is not connected.' }, 400);
     return json(await backfill(S, user.id, link).catch(e => ({ ok: false, error: e.message })));
+  }
+  if (action === 'workout' || action === 'course') {
+    if (!link) return json({ error: 'Connect Garmin first, in Account.' }, 400);
+    const need = action === 'workout' ? 'WORKOUT_IMPORT' : 'COURSE_IMPORT';
+    if ((link.perms || []).length && !link.perms.includes(need)) return json({ error: `Garmin hasn't allowed ${action === 'workout' ? 'Training' : 'Courses'}. Disconnect and connect Garmin again with that switch on.` }, 403);
+    const body = await readJSON(req, 400_000).catch(() => null);
+    if (!body) return json({ error: 'Bad request.' }, 400);
+    try {
+      const token = await accessFor(S, user.id, link);
+      if (action === 'course') {
+        const c = await garminSend(token, COURSES, toCourse(body));
+        return json({ ok: true, id: c.courseId || null });
+      }
+      const date = /^\d{4}-\d{2}-\d{2}$/.test(body.date || '') ? body.date : null;
+      if (!date) return json({ error: 'Which day?' }, 400);
+      link.sent = link.sent || {};
+      const old = link.sent[date];
+      if (old) await garminSend(token, TRAINING + '/' + encodeURIComponent(old), null, 'DELETE').catch(() => {}); // sending again replaces it
+      const w = await garminSend(token, TRAINING, toWorkout(body));
+      if (!w.workoutId) throw new Error('Garmin did not return a workout id.');
+      await garminSend(token, SCHEDULE, { workoutId: w.workoutId, date });
+      link.sent[date] = w.workoutId;
+      const keep = Object.keys(link.sent).sort().slice(-60); link.sent = Object.fromEntries(keep.map(k => [k, link.sent[k]]));
+      await S.setJSON('link/' + user.id, link);
+      return json({ ok: true, id: w.workoutId });
+    } catch (e) { console.error('garmin ' + action, e.message); return json({ error: e.message }, e.status === 401 || e.status === 403 ? 403 : 502); }
   }
   if (action === 'disconnect') {
     if (!link) return json({ ok: true });
