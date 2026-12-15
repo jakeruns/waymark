@@ -414,3 +414,22 @@ test('garmin: plan sessions become Training API workouts, routes become courses'
   assert.deepEqual(c.geoPoints[c.geoPoints.length - 1], { latitude: 51.5, longitude: -0.0501 });
   assert.throws(() => toCourse({ coords: [] }));
 });
+
+test('weather: rounds the position, keeps 5:00-22:00 per day, refuses places outside the cities', async () => {
+  const { default: weather, compact } = await import('../netlify/functions/weather.mjs');
+  const time = [], n = 48; for (let i = 0; i < n; i++) time.push(`2026-12-${15 + Math.floor(i / 24)}T${String(i % 24).padStart(2, '0')}:00`);
+  const arr = v => Array(n).fill(v);
+  const fake = { hourly: { time, temperature_2m: arr(4.4), apparent_temperature: arr(1.2), precipitation_probability: arr(20), precipitation: arr(0), wind_speed_10m: arr(18), wind_gusts_10m: arr(30), wind_direction_10m: arr(225), weather_code: arr(3) },
+    daily: { time: ['2026-12-15', '2026-12-16'], sunrise: ['2026-12-15T08:01', '2026-12-16T08:02'], sunset: ['2026-12-15T15:51', '2026-12-16T15:52'] } };
+  const c = compact(fake);
+  assert.equal(c.days['2026-12-15'].hours.length, 18); assert.equal(c.days['2026-12-16'].sunset, '15:52');
+  assert.equal(c.days['2026-12-15'].hours[0].feels, 1);
+  const real = globalThis.fetch; let asked = '';
+  globalThis.fetch = async u => { asked = String(u); return new Response(JSON.stringify(fake)); };
+  try {
+    const ok = await weather(new Request('https://w.test/api/weather?lat=51.5612&lng=-0.1093'));
+    assert.equal(ok.status, 200);
+    assert.match(asked, /latitude=51\.55&longitude=-0\.10/); // ~5 km squares, never the exact start
+    assert.equal((await weather(new Request('https://w.test/api/weather?lat=48.85&lng=2.35'))).status, 400);
+  } finally { globalThis.fetch = real; }
+});

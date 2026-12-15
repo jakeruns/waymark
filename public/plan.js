@@ -271,10 +271,64 @@ function renderSession(date) {
   }
   $('#sRoute').hidden = $('#sAfter').hidden = d.type === 'rest';
   $('#sGarmin').hidden = d.type === 'rest' || !store.get('garminOn', false) || date < todayIso();
+  renderWeather(date, d);
   setStatus('#gmSendStatus', store.get('garminSent', {})[date] ? 'Sent to Garmin ✓ Send again to replace it.' : '');
   $('#routeWhy').textContent = ROUTE_WHY[d.type] || '';
   $('#findRoute').textContent = `Find a route (${Math.max(5, Math.round(d.km * 10) / 10)} km)`;
   renderDone();
+}
+// ---------- weather and daylight for the session (forecast up to a week ahead) ----------
+const wxCache = new Map();
+const WX = c => c == null ? ['', ''] : c === 0 ? ['☀️', 'Sunny'] : c <= 2 ? ['🌤️', 'Bright spells'] : c === 3 ? ['☁️', 'Cloudy'] : c <= 48 ? ['🌫️', 'Foggy']
+  : c <= 57 ? ['🌦️', 'Drizzle'] : c <= 67 ? ['🌧️', 'Rain'] : c <= 77 ? ['❄️', 'Snow'] : c <= 82 ? ['🌧️', 'Showers'] : c <= 86 ? ['❄️', 'Snow showers'] : ['⛈️', 'Thunder'];
+const COMPASS = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'];
+function wxWhere() {
+  const s = store.get('start', null);
+  if (Array.isArray(s) && Number.isFinite(s[0])) return s;
+  return [51.5072, -0.1276];
+}
+async function renderWeather(date, d) {
+  const box = $('#sWx'), ahead = (P.parseDay(date) - P.parseDay(todayIso())) / P.DAY_MS;
+  box.hidden = true;
+  if (d.type === 'rest' || ahead < 0 || ahead > 7) return;
+  const [lat, lng] = wxWhere(), key = `${(Math.round(lat * 20) / 20).toFixed(2)},${(Math.round(lng * 20) / 20).toFixed(2)}`;
+  let data = wxCache.get(key);
+  if (!data || data.at < Date.now() - 20 * 6e4) {
+    const res = await fetch(`/api/weather?lat=${lat.toFixed(3)}&lng=${lng.toFixed(3)}`).catch(() => null);
+    const j = res && res.ok ? await res.json().catch(() => null) : null; if (!j) return;
+    data = { at: Date.now(), j }; wxCache.set(key, data);
+  }
+  if (!curSession || curSession.date !== date) return; // moved on while loading
+  const day = data.j.days[date]; if (!day || !day.hours.length) return;
+  const mins = s => +s.slice(0, 2) * 60 + +s.slice(3, 5), rise = mins(day.sunrise), set = mins(day.sunset);
+  const now = new Date(), nowH = date === todayIso() ? now.getHours() : -1;
+  let when = [['Morning', 7], ['Lunchtime', 12], ['Evening', 18]];
+  if (nowH >= 0) { when = when.filter(([, h]) => h + 1 >= nowH); if (nowH >= 5 && nowH <= 22 && !when.some(([, h]) => h === nowH)) when.unshift(['Now', nowH]); }
+  const slots = when.map(([name, h]) => {
+    const x = day.hours.find(o => o.h === h); if (!x) return null;
+    const dark = h * 60 + 30 < rise - 20 || h * 60 > set + 30;
+    const score = (x.rain || 0) + Math.max(0, x.wind - 15) * 2 + (dark ? 25 : 0) + Math.max(0, 2 - x.feels) * 3 + Math.max(0, x.feels - 20) * 3 + (h + 1 < nowH ? 1000 : 0);
+    return { name, h, x, dark, score, past: h + 1 < nowH };
+  }).filter(Boolean);
+  if (!slots.length) return;
+  const best = slots.filter(s => !s.past).sort((a, b) => a.score - b.score)[0];
+  $('#wxSun').textContent = `Light from ${day.sunrise} to ${day.sunset}.`;
+  $('#wxGrid').style.gridTemplateColumns = `repeat(${slots.length},1fr)`;
+  $('#wxGrid').innerHTML = slots.map(s => { const [ic, label] = WX(s.x.code);
+    return `<div class="${s === best ? 'best' : ''}" style="${s.past ? 'opacity:.45' : ''}"><small>${s.name}${s.dark ? ' · dark' : ''}</small><b>${ic} ${s.x.t}°</b>${esc(label)}<small>${s.x.rain != null ? s.x.rain + '% rain · ' : ''}${s.x.wind} km/h</small></div>`; }).join('');
+  const tips = [], all = slots.filter(s => !s.past).map(s => s.x);
+  if (best && slots.filter(s => !s.past).length > 1 && slots.some(s => !s.past && s.score - best.score > 15)) tips.push(`${best.name} looks best${best.x.rain != null && best.x.rain < 30 ? ', most likely dry' : ''}.`);
+  const darkTime = `${String(Math.floor((set + 30) / 60)).padStart(2, '0')}:${String((set + 30) % 60).padStart(2, '0')}`;
+  if (nowH >= 0 && nowH * 60 > set + 30) tips.push('It’s dark now. Find a route switches to After dark: lit streets, and no parks that shut at dusk.');
+  else if (slots.some(s => s.dark && !s.past)) tips.push(`Dark by ${darkTime}. If you run after that, switch on After dark when you find a route: it picks lit streets and avoids parks that shut at dusk.`);
+  const windy = all.reduce((m, x) => x.wind > m.wind ? x : m, { wind: 0 });
+  if (windy.wind >= 25) tips.push(`Windy (up to ${windy.wind} km/h, gusts ${windy.gust}) from the ${COMPASS[Math.round(windy.dir / 45) % 8]}. Head into the wind first, so it's behind you on the way home.`);
+  if (all.length > 1 && all.every(x => (x.rain || 0) >= 60)) tips.push('Wet all day. A cap keeps rain off your face, and easy runs are fine to swap with a dry day this week.');
+  if (all.some(x => x.feels <= 2)) tips.push(`Feels like ${Math.min(...all.map(x => x.feels))}°. Gloves and a hat, and a longer warm-up${d.workout ? ' before the fast bits' : ''}.`);
+  if (all.some(x => x.feels >= 22)) tips.push('Warm for running. Go easier than the pace says, and take water.');
+  if (all.some(x => x.code >= 71 && x.code <= 77 || x.code === 85 || x.code === 86)) tips.push('Snow or ice possible. Watch footing on bridges and towpaths.');
+  $('#wxTips').innerHTML = tips.map(t => `<li>${esc(t)}</li>`).join('');
+  box.hidden = false;
 }
 function renderDone() {
   const { date, d } = curSession, dn = done[date];
