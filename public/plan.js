@@ -202,14 +202,28 @@ function renderWeek(n) {
 const doneFrom = r => ({ km: +r.km.toFixed(2), sec: Math.round(r.sec), t: r.t, how: 'upload', ...(r.src === 'garmin' ? { src: 'garmin', ...(r.dev ? { dev: r.dev } : {}) } : {}), ...(r.laps ? { laps: r.laps } : {}) });
 function autoTick(acts) {
   let n = 0; const today = todayIso();
-  for (const wk of plan.weeks) for (const d of wk.days) {
-    const date = dayDate(wk, d.day);
-    if (!d.km || date > today || (done[date] && done[date].how === 'upload')) continue;
-    const r = P.matchRun(date === today ? acts.filter(a => P.isoDay(a.t - new Date(a.t).getTimezoneOffset() * 60000) === today) : acts, date, d.km); // today's session only counts today's run
-    if (r && Math.abs(P.parseDay(date) - Date.UTC(new Date(r.t).getUTCFullYear(), new Date(r.t).getUTCMonth(), new Date(r.t).getUTCDate())) < P.DAY_MS * 1.5) {
-      if (Object.values(done).some(x => x.t === r.t && x !== done[date])) continue; // one run, one session
-      done[date] = doneFrom(r); n++;
-    }
+  const dayOf = a => P.isoDay(a.t - new Date(a.t).getTimezoneOffset() * 60000);
+  const taken = r => Object.values(done).some(x => x && Math.abs((x.t || 0) - r.t) < 120000); // one run, one session
+  const sessions = [];
+  for (const wk of plan.weeks) for (const d of wk.days) { const date = dayDate(wk, d.day); if (d.km && date <= today) sessions.push({ date, d }); }
+  // Undo an earlier mistake: a run that ticked the day before or after when its own day had a session planned.
+  for (const [date, x] of Object.entries(done)) {
+    if (!x || !x.t || x.extra || x.how !== 'upload' || x.src !== 'garmin') continue;
+    const own = dayOf(x), at = sessionAt(own);
+    if (own !== date && at && at.d && at.d.km && !done[own]) delete done[date];
+  }
+  const open = date => !(done[date] && done[date].how === 'upload');
+  // First, runs on the same day as a planned run. Then, for sessions still open, a run a day either side,
+  // as long as that run's own day had nothing planned (so Wednesday's run never ticks Tuesday's session).
+  for (const { date, d } of sessions) {
+    if (!open(date)) continue;
+    const r = P.matchRun(acts.filter(a => a && dayOf(a) === date && !taken(a)), date, d.km);
+    if (r) { done[date] = doneFrom(r); n++; }
+  }
+  for (const { date, d } of sessions) {
+    if (!open(date) || date === today) continue;
+    const r = P.matchRun(acts.filter(a => { if (!a || taken(a)) return false; const own = dayOf(a), at = sessionAt(own); return own !== date && own <= today && !(at && at.d && at.d.km); }), date, d.km);
+    if (r) { done[date] = doneFrom(r); n++; }
   }
   // Runs on rest days (or a day with nothing planned) show as extra runs, and count towards the week.
   const used = new Set(Object.values(done).map(x => x.t)), first = plan.fw.start;
@@ -711,10 +725,11 @@ let gm = { on: false, connected: false, feedback: false };
 const authed = async () => { const t = A && await A.token(); return t ? { Authorization: 'Bearer ' + t, 'Content-Type': 'application/json' } : null; };
 async function garminPull(say) {
   const h = await authed(); if (!h) return;
-  const since = store.get('garminSince', 0);
-  const res = await fetch('/api/garmin/status?since=' + since, { headers: h }).catch(() => null);
+  // Always ask for every run Garmin has sent (at most a few hundred, small), so a run missed on this device
+  // (another device fetched it first, or an account sync overwrote the tick) is picked up again.
+  const res = await fetch('/api/garmin/status?since=0', { headers: h }).catch(() => null);
   const data = res && res.ok ? await res.json().catch(() => null) : null;
-  if (!data) return;
+  if (!data) { if (say) setStatus('#gmStatus', 'Couldn’t reach Waymark’s server. Try again in a minute.', true); return; }
   if (!data.connected && gm.connected === false && (runs.some(fromGarmin) || Object.values(done).some(fromGarmin))) purgeGarmin(); // disconnected in Garmin Connect
   gm = { on: !!data.on, connected: !!data.connected, feedback: !!data.feedback, since: data.since, diag: data.diag, perms: data.perms };
   const was = store.get('garminOn', false); store.set('garminOn', gm.connected); if (was !== gm.connected) route();
@@ -723,16 +738,24 @@ async function garminPull(say) {
   if (data.connected && !store.get('garminBackfill', false)) { // runs from before connecting: ask once on each device
     store.set('garminBackfill', true); asked = true;
     fetch('/api/garmin/backfill', { method: 'POST', headers: h }).catch(() => {});
-    if (say) setStatus('#gmStatus', 'Asked Garmin for your last 30 days of runs. They arrive over the next few minutes.');
   }
-  if (!data.connected || !data.runs || !data.runs.length) { if (say && !asked) setStatus('#gmStatus', 'Up to date. New runs arrive a few minutes after your watch syncs with Garmin Connect.'); return; }
-  runs = [...data.runs, ...runs]; saveRuns();
-  store.set('garminSince', Math.max(since, ...data.runs.map(r => r.t)));
-  const n = plan ? autoTick(data.runs) : 0;
-  const msg = `${data.runs.length} new run${data.runs.length > 1 ? 's' : ''} from Garmin` + (n ? `, ticked off ${n} session${n > 1 ? 's' : ''}.` : '.');
-  if (say) setStatus('#gmStatus', msg); else if (plan && !$('#vWeek').hidden) setStatus('#weekStatus', msg);
-  if (A.current()) A.push().catch(() => {});
-  route();
+  const all = (data.connected && data.runs) || [];
+  const fresh = all.filter(r => !runs.some(x => Math.abs(x.t - r.t) < 120000));
+  if (fresh.length) { runs = [...fresh, ...runs]; saveRuns(); }
+  const before = JSON.stringify(done), n = plan && all.length ? autoTick(all) : 0, changed = JSON.stringify(done) !== before;
+  const latest = all.slice().sort((a, b) => b.t - a.t)[0];
+  let where = '';
+  if (latest) {
+    const d = new Date(latest.t), date = P.isoDay(latest.t - d.getTimezoneOffset() * 60000);
+    const e = Object.entries(done).find(([, x]) => x && Math.abs((x.t || 0) - latest.t) < 120000);
+    const what = `Latest Garmin run: ${latest.km.toFixed(1)} km on ${niceDate(date)}`;
+    where = !plan ? `${what}. Build a plan and runs tick it off.` : e ? `${what}, ${e[1].extra ? 'shown as an extra run' : 'ticked off'} on ${niceDate(e[0])} ✓` : date < plan.fw.start ? `${what}, before your plan starts.` : `${what}. No planned run within a day of it to tick off.`;
+  }
+  const msg = fresh.length ? `${fresh.length} new run${fresh.length > 1 ? 's' : ''} from Garmin` + (n ? `, ticked off ${n} session${n > 1 ? 's' : ''}.` : '.') : '';
+  if (say) setStatus('#gmStatus', [msg || (all.length ? 'Up to date.' : asked ? 'Asked Garmin for your recent runs. They arrive over the next few minutes.' : 'No runs from Garmin yet. They arrive a few minutes after your watch syncs with Garmin Connect.'), where].filter(Boolean).join(' '));
+  else if (msg && plan && !$('#vWeek').hidden) setStatus('#weekStatus', msg);
+  if ((fresh.length || changed) && A.current()) A.push().catch(() => {});
+  if (fresh.length || changed) route();
 }
 // Remove Garmin data from this device (and the synced copy). Sessions it ticked off stay ticked, without the Garmin numbers.
 function purgeGarmin() {
