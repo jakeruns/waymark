@@ -446,3 +446,10 @@ test('race practice: routes unlike the race cost more', async () => {
   assert.match(R.why('london-marathon', hilly), /race is about 25/);
   assert.deepEqual(R.forDistance(42.2).map(([k]) => k).slice(0, 2), ['london-marathon', 'manchester-marathon']);
 });
+
+test('times and paces typed without a colon', () => {
+  for (const [s, v] of [['1:45:00', 6300], ['14500', 6300], ['1.45', 6300], ['1h45', 6300], ['48.30', 2910], ['4830', 2910], ['25:00', 1500], ['35900', 14340]]) assert.equal(P.parseTime(s), v, s);
+  for (const [s, v] of [['5:45', 345], ['5.45', 345], ['545', 345], ['5,45', 345]]) assert.equal(P.parsePace(s), v, s);
+  for (const s of ['abc', '1:75', '', '1234567']) assert.equal(P.parseTime(s), null, s);
+  assert.equal(P.paces({ race: 'half', goal: '1.45', easy: '5.45' }).race, Math.round(6300 / 21.0975));
+});

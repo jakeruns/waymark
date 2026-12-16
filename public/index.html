@@ -162,7 +162,7 @@ html,body{overscroll-behavior-y:none}
     <details id="settings">
       <summary>Settings</summary>
       <p class="sub">Your easy pace (min:sec per km), used for time estimates</p>
-      <div class="row"><input type="text" id="pace" inputmode="numeric" placeholder="5:45" style="max-width:120px"></div>
+      <div class="row"><input type="text" id="pace" inputmode="decimal" placeholder="5:45" style="max-width:120px"></div>
       <p class="sub" style="margin-top:16px">Ask Claude model</p>
       <div class="row" style="margin-top:8px;flex-wrap:wrap"><div class="seg" id="cmodels"></div></div>
       <div id="passBox" hidden>
@@ -327,6 +327,7 @@ html,body{overscroll-behavior-y:none}
 <script src="/fitness.js"></script>
 <script src="/routes.js"></script>
 <script src="/winter.js"></script>
+<script src="/plan-core.js"></script>
 <script src="/races.js"></script>
 <script src="/app.js"></script>
 </body>

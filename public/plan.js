@@ -72,6 +72,9 @@ function renderSetup() {
   } catch (e) { $('#weeksTxt').textContent = e.message; }
 }
 ['raceDate', 'goal', 'weeklyKm', 'longest', 'easy', 'note'].forEach(id => $('#' + id).addEventListener('input', () => { setup[id] = $('#' + id).value; saveSetup(); if (id === 'raceDate') renderSetup(); }));
+// Tidy times and paces typed without a colon (phone number pads have none): "14500" or "1.45" -> 1:45:00, "545" -> 5:45.
+$('#goal').addEventListener('change', () => { const t = P.parseTime(setup.goal); if (t) { setup.goal = $('#goal').value = P.fmtTime(t); saveSetup(); } });
+$('#easy').addEventListener('change', () => { const t = P.parsePace(setup.easy); if (t) { setup.easy = $('#easy').value = P.fmtPace(t).replace('/km', ''); saveSetup(); } });
 
 $('#fitFiles').onchange = async e => {
   const files = [...e.target.files]; e.target.value = '';
@@ -101,8 +104,11 @@ function readSetup() {
   const n = v => v === '' || v == null ? NaN : Number(v);
   if (!(n(setup.weeklyKm) >= 0)) throw new Error('Add roughly how many km a week you run now, or fill it in from an export.');
   if (!(n(setup.longest) > 0)) throw new Error('Add your longest run in the last couple of months.');
-  if (setup.easy && !P.parsePace(setup.easy)) throw new Error('Easy pace should look like 5:45 (minutes:seconds per km).');
-  if (setup.goal && !P.parseTime(setup.goal)) throw new Error('Goal time should look like 1:45:00 or 48:30.');
+  if (setup.easy && !P.parsePace(setup.easy)) throw new Error('Easy pace should look like 5:45 or 5.45 (minutes and seconds per km).');
+  if (setup.goal && !P.parseTime(setup.goal)) throw new Error('Goal time should look like 1:45:00, 1.45 or 48.30.');
+  const g = P.parseTime(setup.goal), e = P.parsePace(setup.easy);
+  if (g) setup.goal = P.fmtTime(g); if (e) setup.easy = P.fmtPace(e).replace('/km', '');
+  if (g) { const R = P.RACES[setup.race], per = g / R.km; if (per < 150 || per > 720) throw new Error(`A goal of ${setup.goal} for a ${R.name.toLowerCase()} looks off. Write it like ${$('#goal').placeholder}.`); }
   return { race: setup.race, raceDate: setup.raceDate, goal: setup.goal.trim(), runDays: setup.runDays, longDay: setup.longDay, weeklyKm: n(setup.weeklyKm), longest: n(setup.longest), easy: setup.easy.trim(), note: setup.note.trim().slice(0, 300), course: setup.course || '' };
 }
 

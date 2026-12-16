@@ -169,7 +169,7 @@ main{width:100%;max-width:1184px;margin:0 auto;padding:24px 32px 48px;gap:16px}
         <div class="seg" id="races"></div>
         <div class="grid2" style="margin-top:10px">
           <label>Race date<input type="date" id="raceDate"></label>
-          <label>Goal time (optional)<input type="text" id="goal" placeholder="1:45:00" inputmode="numeric" autocomplete="off"></label>
+          <label>Goal time (optional)<input type="text" id="goal" placeholder="1:45:00" inputmode="decimal" autocomplete="off"></label>
         </div>
         <label style="display:block;margin-top:10px">Which race? (optional)<select id="course" style="width:100%"></select></label>
         <p class="sub" id="weeksTxt"></p>
@@ -185,7 +185,7 @@ main{width:100%;max-width:1184px;margin:0 auto;padding:24px 32px 48px;gap:16px}
         <div class="grid3">
           <label>km a week<input type="number" id="weeklyKm" min="0" max="200" step="1" inputmode="numeric" placeholder="25"></label>
           <label>Longest run, km<input type="number" id="longest" min="0" max="60" step="0.5" inputmode="decimal" placeholder="12"></label>
-          <label>Easy pace<input type="text" id="easy" placeholder="5:45" inputmode="numeric" autocomplete="off"></label>
+          <label>Easy pace<input type="text" id="easy" placeholder="5:45" inputmode="decimal" autocomplete="off"></label>
         </div>
         <label class="filebtn" style="margin-top:12px" for="fitFiles">Fill these in from a Garmin or Strava export</label>
         <input type="file" id="fitFiles" multiple accept=".zip,.fit,.gpx,.tcx,.gz,.csv,.json" hidden>

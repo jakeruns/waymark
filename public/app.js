@@ -1605,8 +1605,9 @@ $('#passBox').hidden = !pass(); renderPass();
 $('#passForm').onsubmit = e => { e.preventDefault(); store.set('pass', $('#pass').value.trim()); $('#pass').value = ''; renderPass(); setStatus(pass() ? 'Passcode saved. Try again.' : 'Passcode cleared.'); };
 $('#cancel').onclick = () => { if (runCtl) { runCtl.abort(); setStatus('Cancelling…'); } };
 $('#pace').onchange = () => {
-  const v = $('#pace').value.trim();
-  if (!/^\d{1,2}:[0-5]\d$/.test(v)) { setStatus('Pace should look like 5:45 (minutes:seconds per km).', true); $('#pace').value = store.get('pace', '5:45'); return; }
+  const sec = window.WaymarkPlan ? WaymarkPlan.parsePace($('#pace').value) : null, v = sec ? `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}` : $('#pace').value.trim();
+  if (!/^\d{1,2}:[0-5]\d$/.test(v)) { setStatus('Pace should look like 5:45 or 5.45 (minutes and seconds per km).', true); $('#pace').value = store.get('pace', '5:45'); return; }
+  $('#pace').value = v;
   store.set('pace', v); setStatus('Pace saved.'); renderWorkout(); if (list().length) renderResults();
 };
 $('#searchForm').onsubmit = e => { e.preventDefault(); const q = $('#q').value.trim(); if (q) search(q); };

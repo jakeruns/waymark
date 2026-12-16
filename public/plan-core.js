@@ -19,12 +19,24 @@
   const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
 
   // ---------- times and paces ----------
-  function parsePace(s) { const m = /^\s*(\d{1,2}):([0-5]\d)\s*$/.exec(String(s || '')); return m ? +m[1] * 60 + +m[2] : null; }
-  function parseTime(s) { // "1:45:00", "45:00" or "1:45" (h:mm when the race is long) -> seconds
-    const p = String(s || '').trim().split(':').map(Number);
-    if (!p.length || p.some(x => !Number.isFinite(x) || x < 0)) return null;
+  // Times and paces as people type them: "5:45", "5.45", "5 45", "545", "1:45:00", "1.45", "1h45", "14500", "48m30s".
+  // Phones' number pads often have no colon, so any non-digit separates, and bare digits split from the right in pairs.
+  function looseParts(s) {
+    s = String(s || '').trim().toLowerCase(); if (!s) return null;
+    let p;
+    if (/^\d+$/.test(s)) { if (s.length > 6) return null; p = []; for (let i = s.length; i > 0; i -= 2) p.unshift(+s.slice(Math.max(0, i - 2), i)); }
+    else { if (/[^\d\s:.,'"hms]/.test(s)) return null; p = s.split(/[^\d]+/).filter(Boolean).map(Number); }
+    if (!p.length || p.length > 3 || p.slice(1).some(x => x > 59)) return null;
+    return p;
+  }
+  function parsePace(s) { // -> seconds per km, from 2:00 to 20:59
+    const p = looseParts(s); if (!p || p.length !== 2 || p[0] < 2 || p[0] > 20) return null;
+    return p[0] * 60 + p[1];
+  }
+  function parseTime(s) { // a race time -> seconds. Two parts are h:mm when the first is under 10 (no race is run in under 10 minutes), else mm:ss.
+    const p = looseParts(s); if (!p) return null;
     if (p.length === 3) return p[0] * 3600 + p[1] * 60 + p[2];
-    if (p.length === 2) return p[0] * 60 + p[1];
+    if (p.length === 2) return p[0] < 10 ? p[0] * 3600 + p[1] * 60 : p[0] * 60 + p[1];
     return null;
   }
   const fmtPace = sec => { sec = Math.round(sec); return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}/km`; };
@@ -299,5 +311,5 @@
     return best;
   }
 
-  root.WaymarkPlan = { DAYS, DAY_NAMES, RACES, TYPES, EFFORTS, MIN_WEEKS, MAX_WEEKS, parsePace, parseTime, fmtPace, fmtTime, paces, framework, standardWeek, checkWeek, cleanWorkout, workoutTitle, wkTotal, sessionLink, fitness, matchRun, predict, maxHr, hrZones, zoneOf, hrSpread, isoDay, parseDay, dow, DAY_MS };
+  root.WaymarkPlan = { DAYS, DAY_NAMES, RACES, TYPES, EFFORTS, MIN_WEEKS, MAX_WEEKS, parsePace, parseTime, fmtPace, fmtTime, looseParts, paces, framework, standardWeek, checkWeek, cleanWorkout, workoutTitle, wkTotal, sessionLink, fitness, matchRun, predict, maxHr, hrZones, zoneOf, hrSpread, isoDay, parseDay, dow, DAY_MS };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
