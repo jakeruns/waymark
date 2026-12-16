@@ -992,7 +992,7 @@ function renderCourse() {
 $('#course').onchange = e => { state.course = e.target.value; store.set('course', state.course); renderCourse(); window.waymarkHit && state.course && waymarkHit('race_practice'); };
 function renderGreens() { renderSeg($('#greens'), GREEN_LBL, state.greenPref, k => { state.greenPref = k; store.set('green', k); renderGreens(); }); }
 function renderShapes() {
-  renderSeg($('#shapes'), SHAPES, state.shape, k => { state.shape = k; store.set('shape', k); renderShapes(); });
+  renderSeg($('#shapes'), SHAPES, state.shape, k => { state.shape = k; store.set('shape', k); renderShapes(); const m = document.querySelector('.app').dataset.mode; if ((m === 'meet' || m === 'parks') && k !== m) setMode(k === 'meet' || k === 'parks' ? k : ''); else if (k === 'meet' || k === 'parks') setMode(k); });
   $('#finishRow').hidden = state.shape !== 'oneway'; renderFinish();
   $('#shapeDesc').textContent = SHAPE_DESC[state.shape] || '';
   $('#parkRow').hidden = state.shape !== 'parks';
@@ -1719,13 +1719,10 @@ async function signNudge(strong) { // after a route or a save: suggest an accoun
   store.set('routesSeen', store.get('routesSeen', 0) + 1);
 }
 $('#nudgeX').onclick = () => { store.set('nudgeOff', true); $('#signNudge').hidden = true; };
-const firstVisit = !store.get('welcomed', false) && !state.start && !state.results.length && !planSession;
-if (firstVisit) $('#welcome').hidden = false;
-const welcomeDone = () => { store.set('welcomed', true); $('#welcome').hidden = true; if (typeof planCard === 'function') planCard(); };
+const welcomeDone = () => { store.set('welcomed', true); $('#wNear').disabled = false; $('#wNear').innerHTML = 'Find a run near me <span aria-hidden="true">→</span>'; };
 $('#wSkip').onclick = () => { welcomeDone(); $('#q').focus(); };
-document.querySelector('#welcome .wplan').onclick = () => { store.set('welcomed', true); window.waymarkHit && waymarkHit('welcome_plan'); };
 $('#wNear').onclick = () => {
-  window.waymarkHit && waymarkHit('welcome_near');
+  window.waymarkHit && waymarkHit('welcome_near'); setMode('door');
   if (!navigator.geolocation) { welcomeDone(); setStatus('Location is not available here. Type a postcode instead.', true); $('#q').focus(); return; }
   $('#wNear').disabled = true; $('#wNear').textContent = 'Finding you…';
   navigator.geolocation.getCurrentPosition(p => {
@@ -1733,6 +1730,29 @@ $('#wNear').onclick = () => {
     if (cityOf(state.start)) go(); // sensible defaults: 10 km easy loop, greenest
   }, () => { welcomeDone(); setStatus('Could not get your location. Type a postcode or tap the map instead.', true); $('#q').focus(); }, { enableHighAccuracy: true, timeout: 10000 });
 };
+// ---------- colour blocks: each kind of run sets up the form and gives it its colour ----------
+const MODES = { door: 'Run from my door', meet: 'Meet a friend', parks: 'Park laps', dark: 'After dark', race: 'Race practice', hills: 'Hills and tracks' };
+function setMode(m, act) {
+  if (!MODES[m]) m = '';
+  document.querySelector('.app').dataset.mode = m; store.set('mode', m);
+  document.querySelectorAll('#modes [data-mode]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.mode === m)));
+  $('#modebar').hidden = !m || m === 'door'; $('#modeName').textContent = MODES[m] || '';
+  if (!act) return;
+  const shape = k => { state.shape = k; store.set('shape', k); renderShapes(); };
+  if (m !== 'dark' && state.dark && state.darkSet) { state.dark = false; renderDark(); }
+  if (m === 'meet') shape('meet');
+  else if (m === 'parks') shape('parks');
+  else if (['meet', 'parks'].includes(state.shape)) shape('loop');
+  if (m === 'dark' && !state.dark) { state.dark = true; state.darkSet = true; renderDark(); winterData().catch(() => {}); }
+  if (m === 'hills') { state.type = 'hills'; store.set('type', 'hills'); renderTypes(); renderNearby(); $('#near').open = true; }
+  else if (state.type === 'hills') { state.type = 'easy'; store.set('type', 'easy'); renderTypes(); }
+  if (m === 'race') { $('#more').open = true; }
+  if (m && m !== 'door') { $('#modebar').scrollIntoView({ behavior: 'smooth', block: 'start' }); window.waymarkHit && waymarkHit('mode_' + m); }
+  if (m === 'race') setTimeout(() => $('#course').focus({ preventScroll: true }), 400);
+}
+document.querySelectorAll('#modes [data-mode]').forEach(b => b.onclick = () => setMode(b.dataset.mode === document.querySelector('.app').dataset.mode ? '' : b.dataset.mode, true));
+$('#modeX').onclick = () => { setMode('', true); };
+setMode(state.shape === 'meet' ? 'meet' : state.shape === 'parks' ? 'parks' : store.get('mode', ''));
 // Training plan card: an invitation before a plan exists, then "today" from the saved plan.
 function planCard() {
   const card = $('#planCard'), plan = store.get('plan', null), done = store.get('planDone', {});
@@ -1749,7 +1769,7 @@ function planCard() {
     if (ok) { $('#pcEye').textContent = 'Plan complete'; $('#pcTitle').textContent = 'What’s next?'; $('#pcText').textContent = 'Build a fresh plan for your next race.'; }
     $('#pcSrc').hidden = true;
     card.href = '/plan.html' + (ok ? '#setup' : '');
-    card.hidden = !$('#welcome').hidden && !ok;
+    card.hidden = false;
     return;
   }
   const wi = Math.min(plan.weeks.length - 1, Math.max(0, Math.floor((day(today) - day(plan.fw.start)) / 864e5 / 7)));

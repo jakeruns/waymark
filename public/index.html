@@ -55,8 +55,8 @@ button{min-height:44px;padding:8px 14px;border-radius:10px;border:1px solid var(
 button.primary{background:var(--park);color:#fff;border-color:var(--park);flex:none}
 .seg{display:flex;flex-wrap:wrap;gap:6px}
 .seg button{flex:1 1 auto}
-.seg button[aria-pressed=true]{background:var(--park);border-color:var(--park);color:#fff}
-.go{width:100%;margin-top:22px;font-size:24px;letter-spacing:.5px;background:var(--run);border-color:var(--run);color:#fff;min-height:56px}
+.seg button[aria-pressed=true]{background:var(--mode);border-color:var(--mode);color:#fff}
+.go{width:100%;margin-top:22px;font-size:24px;letter-spacing:.5px;background:var(--go);border-color:var(--go);color:#fff;min-height:56px}
 .go:disabled{opacity:.6;cursor:progress}
 .status{min-height:24px;color:var(--sub);font-size:15px}
 .status.err{color:#d23b1e}
@@ -64,7 +64,7 @@ details{margin-top:14px;border:1px solid var(--line);border-radius:12px;padding:
 summary{cursor:pointer;font-weight:600}
 details .row{margin-top:8px}
 .card{border:1px solid var(--line);border-radius:14px;padding:14px;margin-top:10px;cursor:pointer}
-.card.sel{border:2px solid var(--run);padding:13px}
+.card.sel{border:2px solid var(--go);padding:13px}
 .card .top{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:2px 10px}
 .card .rank{font-weight:600;font-size:15px}
 .card .meta{color:var(--sub);font-size:13px}
@@ -127,6 +127,27 @@ html,body{overscroll-behavior-y:none}
 .pc-bar{grid-column:1/-1;height:4px;border-radius:2px;background:rgba(255,255,255,.2);margin-top:10px;overflow:hidden}.pc-bar>i{display:block;height:100%;background:#fff;border-radius:2px}
 .welcome{margin-top:14px;padding:16px;border-radius:14px;background:var(--park2);display:grid;gap:6px}.welcome>b{font:700 24px/1.1 "Barlow Condensed",sans-serif}.welcome p{margin:0;color:var(--sub);font-size:15px}
 .wplan{display:flex;align-items:center;justify-content:center;min-height:48px;border-radius:10px;border:1px solid var(--park);color:var(--ink);text-decoration:none;font-weight:600;margin-top:6px}
+/* colour blocks: one colour per kind of run, carried into the form below */
+.welcome.hero{position:relative;overflow:hidden;background:#1f8a5b;color:#fff;border-radius:20px;padding:20px 18px 16px;gap:8px}
+.welcome.hero>b{font-size:36px;line-height:1}.welcome.hero p{color:#e3f4ea;max-width:30em}
+.welcome.hero .eye{font:700 12px/1.2 Barlow,sans-serif;letter-spacing:.16em;text-transform:uppercase;color:#dff3e8}
+.welcome.hero .go{background:#fff;border-color:#fff;color:#145c3c;font-size:21px;min-height:52px;border-radius:99px;width:auto;justify-self:start;padding:0 22px;position:relative}
+.welcome.hero .wskip{color:#e3f4ea;justify-self:start;padding:0}
+.welcome.hero svg.deco{position:absolute;right:-18px;bottom:-24px;opacity:.28;pointer-events:none}
+.modes-h{margin:22px 2px 8px;font:700 13px/1 Barlow,sans-serif;letter-spacing:.14em;text-transform:uppercase;color:var(--sub)}
+.modes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+@media (min-width:620px){.modes{grid-template-columns:repeat(3,minmax(0,1fr))}}
+.mode{display:flex;flex-direction:column;align-items:flex-start;gap:4px;text-align:left;border:0;border-radius:18px;padding:14px;min-height:132px;cursor:pointer;text-decoration:none;font:inherit;transition:transform .12s}
+.mode:hover{transform:translateY(-2px)}.mode svg{flex:none}
+.mode b{font:700 22px/1.05 "Barlow Condensed",sans-serif;margin-top:auto}.mode span{font-size:14px;line-height:1.3}
+.mode[aria-pressed=true]{outline:3px solid var(--ink);outline-offset:2px}
+.m-meet{background:#e7dcf8;color:#34175f}.m-parks{background:#fbe8a6;color:#4a3300}.m-dark{background:#1b2b4b;color:#fff;box-shadow:inset 0 0 0 1px light-dark(transparent,#3a4f78)}.m-dark span{color:#d5ddeb}
+.m-race{background:#fcd9c2;color:#5a2408}.m-hills{background:#fadbe6;color:#5c1430}.m-garmin{background:#dff1f3;color:#0d3d44}
+.app{--mode:var(--park);--go:var(--run)}
+.app[data-mode=door]{--mode:#1f8a5b;--go:#1f8a5b}.app[data-mode=meet]{--mode:#6b3fb3;--go:#6b3fb3}.app[data-mode=parks]{--mode:#8a6200;--go:#8a6200}
+.app[data-mode=dark]{--mode:#1b2b4b;--go:#1b2b4b}.app[data-mode=race]{--mode:#b4501c;--go:#b4501c}.app[data-mode=hills]{--mode:#a3244f;--go:#a3244f}
+.modebar{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:22px;padding:10px 14px;border-radius:12px;background:var(--mode);color:#fff;font-weight:600}
+.modebar b{font:700 22px/1 "Barlow Condensed",sans-serif}.modebar button{white-space:nowrap;flex:none;background:rgba(255,255,255,.18);border:0;color:#fff;border-radius:99px;min-height:36px;padding:0 14px;font-weight:600}
 .wskip{background:none;border:0;min-height:36px;color:var(--sub);text-decoration:underline;font-size:14px}
 .signnudge{margin-top:10px;padding:12px 14px;border-radius:12px;background:var(--park2);font-size:15px;display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap}
 .install{display:none;margin-top:10px;padding:10px 12px;border-radius:12px;background:var(--park2);font-size:14px}
@@ -142,6 +163,16 @@ html,body{overscroll-behavior-y:none}
   <div class="mapwrap"><div id="map"></div><div class="maphint" id="maphint">Tap the map to set your start</div></div>
   <main class="panel">
     <header><h1 style="display:flex;align-items:center;gap:10px"><svg viewBox="0 0 40 40" width="34" height="34" aria-hidden="true" style="flex:none"><rect x="1" y="1" width="38" height="38" rx="10" fill="#163d7a"/><path d="M9 27 L17 15 L23 22 L31 11" fill="none" stroke="#fff" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M25 11 H31 V17" fill="none" stroke="#2f80ed" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="brand"><span>Waymark <span style="color:var(--run)">Run Club</span><span class="beta" title="Still in development">Beta</span></span><small>Est. 2026</small></span></h1></header>
+    <div class="install" id="install"><span id="installTxt"></span><span class="row" style="flex:none"><button type="button" class="primary" id="installBtn" hidden>Install</button><button type="button" id="installX" aria-label="Dismiss">✕</button></span></div>
+
+    <div class="welcome hero" id="welcome">
+      <svg class="deco" width="130" height="130" viewBox="0 0 120 120" fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round" aria-hidden="true"><path d="M14 92c18-40 34-12 50-34s22-36 44-30"/><circle cx="14" cy="92" r="7"/></svg>
+      <span class="eye">Start here</span>
+      <b>Run from my door</b>
+      <p>Green loops along canals, rivers and parks in London and Manchester. No sign-up needed.</p>
+      <button type="button" class="go" id="wNear" style="margin-top:6px">Find a run near me <span aria-hidden="true">→</span></button>
+      <button type="button" class="wskip" id="wSkip">or type a postcode below</button>
+    </div>
     <a class="plancard" id="planCard" href="/plan.html" hidden>
       <span class="pc-eye" id="pcEye">Free · built by Claude</span>
       <b id="pcTitle">Training for a race?</b>
@@ -150,15 +181,17 @@ html,body{overscroll-behavior-y:none}
       <span class="pc-src" id="pcSrc" hidden></span>
       <span class="pc-cta" id="pcCta">Build my plan <span aria-hidden="true">→</span></span>
     </a>
-    <div class="install" id="install"><span id="installTxt"></span><span class="row" style="flex:none"><button type="button" class="primary" id="installBtn" hidden>Install</button><button type="button" id="installX" aria-label="Dismiss">✕</button></span></div>
 
-    <div class="welcome" id="welcome" hidden>
-      <b>Find a green run from your door</b>
-      <p>Waymark plans loops along canals, rivers and parks in London and Manchester. No sign-up needed.</p>
-      <button type="button" class="go" id="wNear" style="margin-top:12px">Find a run near me</button>
-      <a class="wplan" href="/plan.html">Build my training plan</a>
-      <button type="button" class="wskip" id="wSkip">or type a postcode below</button>
+    <p class="modes-h">More ways to run</p>
+    <div class="modes" id="modes">
+      <button type="button" class="mode m-meet" data-mode="meet" aria-pressed="false"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="7" r="3"/><circle cx="17" cy="9" r="2.5"/><path d="M2 20c0-3.5 2.7-6 6-6s6 2.5 6 6M14 20c.3-2.6 1.7-4.5 4-4.5s3.7 1.6 4 4.5"/></svg><b>Meet a friend</b><span>A fair spot for both of you, then run together.</span></button>
+      <button type="button" class="mode m-parks" data-mode="parks" aria-pressed="false"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="13" rx="9" ry="6"/><path d="M12 7V3M9 4l3-1 3 1"/></svg><b>Park laps</b><span>Traced loops round your nearest big park.</span></button>
+      <button type="button" class="mode m-dark" data-mode="dark" aria-pressed="false"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#f2c14b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg><b>After dark</b><span>Lit streets, no parks that shut at dusk.</span></button>
+      <button type="button" class="mode m-race" data-mode="race" aria-pressed="false"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 21V4h11l-2 4 2 4H5"/></svg><b>Race practice</b><span>Hills and surface like your race course.</span></button>
+      <button type="button" class="mode m-hills" data-mode="hills" aria-pressed="false"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 19l6-9 4 5 3-4 5 8z"/></svg><b>Hills and tracks</b><span>Climbs for reps and running tracks nearby.</span></button>
+      <a class="mode m-garmin" href="/plan.html#account"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="13" r="7"/><path d="M12 10v3l2 1.5M9 2h6M12 2v4"/></svg><b>Your Garmin</b><span>Runs tick off; sessions go to your watch.</span></a>
     </div>
+    <div class="modebar" id="modebar" hidden><b id="modeName"></b><button type="button" id="modeX" aria-label="Back to a normal run">✕ Normal run</button></div>
     <details id="settings">
       <summary>Settings</summary>
       <p class="sub">Your easy pace (min:sec per km), used for time estimates</p>
